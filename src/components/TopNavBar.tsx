@@ -20,7 +20,19 @@ const VIEW_TABS: Array<{
   { id: 'agenda', label: '清單', shortLabel: '清單', icon: 'list-todo', shortcut: '5' }
 ];
 
-function formatHeaderDateRange(selectedDate: string, viewMode: ScheduleViewMode): string {
+export function getWeekBounds(base: Date, weekStartsOn: 0 | 1): { start: Date; end: Date } {
+  const dow = base.getDay();
+  const offset = weekStartsOn === 1 ? (dow + 6) % 7 : dow;
+  const start = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset);
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  return { start, end };
+}
+
+export function formatHeaderDateRange(
+  selectedDate: string,
+  viewMode: ScheduleViewMode,
+  weekStartsOn: 0 | 1
+): string {
   const [y, m, d] = selectedDate.split('-').map(Number);
   const base = new Date(y, (m || 1) - 1, d || 1);
   const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
@@ -29,8 +41,8 @@ function formatHeaderDateRange(selectedDate: string, viewMode: ScheduleViewMode)
     return `${base.getFullYear()} 年 ${base.getMonth() + 1} 月`;
   }
   if (viewMode === 'week') {
-    const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 6);
-    return `${base.getFullYear()} / ${base.getMonth() + 1}/${base.getDate()} – ${end.getMonth() + 1}/${end.getDate()}`;
+    const { start, end } = getWeekBounds(base, weekStartsOn);
+    return `${start.getFullYear()} / ${start.getMonth() + 1}/${start.getDate()} – ${end.getMonth() + 1}/${end.getDate()}`;
   }
   if (viewMode === '3day') {
     const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 2);
@@ -39,7 +51,11 @@ function formatHeaderDateRange(selectedDate: string, viewMode: ScheduleViewMode)
   return `${base.getFullYear()} 年 ${base.getMonth() + 1} 月 ${base.getDate()} 日 (週${weekdays[base.getDay()]})`;
 }
 
-function formatCompactMobileDate(selectedDate: string, viewMode: ScheduleViewMode): string {
+export function formatCompactMobileDate(
+  selectedDate: string,
+  viewMode: ScheduleViewMode,
+  weekStartsOn: 0 | 1
+): string {
   const [y, m, d] = selectedDate.split('-').map(Number);
   const base = new Date(y, (m || 1) - 1, d || 1);
   const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
@@ -48,8 +64,8 @@ function formatCompactMobileDate(selectedDate: string, viewMode: ScheduleViewMod
     return `${base.getFullYear()}年${base.getMonth() + 1}月`;
   }
   if (viewMode === 'week') {
-    const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 6);
-    return `${base.getMonth() + 1}/${base.getDate()}–${end.getMonth() + 1}/${end.getDate()}`;
+    const { start, end } = getWeekBounds(base, weekStartsOn);
+    return `${start.getMonth() + 1}/${start.getDate()}–${end.getMonth() + 1}/${end.getDate()}`;
   }
   if (viewMode === '3day') {
     const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 2);
@@ -58,15 +74,39 @@ function formatCompactMobileDate(selectedDate: string, viewMode: ScheduleViewMod
   return `${base.getMonth() + 1}月${base.getDate()}日 (週${weekdays[base.getDay()]})`;
 }
 
+export function formatUltraCompactDate(
+  selectedDate: string,
+  viewMode: ScheduleViewMode,
+  weekStartsOn: 0 | 1
+): string {
+  const [y, m, d] = selectedDate.split('-').map(Number);
+  const base = new Date(y, (m || 1) - 1, d || 1);
+  const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+
+  if (viewMode === 'month') {
+    return `${base.getFullYear()}/${base.getMonth() + 1}月`;
+  }
+  if (viewMode === 'week') {
+    const { start, end } = getWeekBounds(base, weekStartsOn);
+    return `${start.getMonth() + 1}/${start.getDate()}–${end.getMonth() + 1}/${end.getDate()}`;
+  }
+  if (viewMode === '3day') {
+    const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 2);
+    return `${base.getMonth() + 1}/${base.getDate()}–${end.getMonth() + 1}/${end.getDate()}`;
+  }
+  return `${base.getMonth() + 1}/${base.getDate()}(${weekdays[base.getDay()]})`;
+}
+
 /**
- * Slim Single-Row Header (v1.5.0)
- * - Desktop (>= lg): ONE 56px clean row with Date Nav + Background Focus Pill | 5 View Tabs | Undo/Redo + Right Task Inbox Toggle.
- * - Mobile (< lg): Compact top bar with Drawer Menu, Brand Mark, Date Nav, Focus Pill & Inbox Toggle + clean 5-mode segmented bar.
- * All workspace tools, search, themes, and member account live cleanly inside the unified Left AppSidebar!
+ * Slim Single-Row Header (v1.6.1)
+ * - Desktop (>= lg): ONE 56px clean row anchored in a 3-column CSS Grid (minmax(0,1fr) auto minmax(0,1fr))
+ *   guaranteeing 0.0px horizontal drift on the center 5-view switcher and zero overflow at 1024px-1920px.
+ * - Mobile (< lg): Compact top bar with Drawer Menu, Date Nav, Focus Pill & Inbox Toggle + clean 5-mode segmented bar.
  */
 function TopNavBar() {
   const {
     tasks,
+    preferences,
     viewMode,
     selectedDate,
     sidebarOpen,
@@ -82,6 +122,7 @@ function TopNavBar() {
     redo
   } = useScheduleStore();
 
+  const weekStartsOn: 0 | 1 = preferences.weekStartsOn === 0 ? 0 : 1;
   const stepDays =
     viewMode === 'month' ? 30 : viewMode === 'week' ? 7 : viewMode === '3day' ? 3 : 1;
 
@@ -93,29 +134,33 @@ function TopNavBar() {
     [tasks]
   );
 
+  const ultraCompactDate = formatUltraCompactDate(selectedDate, viewMode, weekStartsOn);
+  const compactDate = formatCompactMobileDate(selectedDate, viewMode, weekStartsOn);
+  const fullDate = formatHeaderDateRange(selectedDate, viewMode, weekStartsOn);
+
   return (
     <header
       data-testid="top-nav-bar"
       className="sticky top-0 z-20 pt-safe border-b border-[var(--border-subtle)] theme-nav-top backdrop-blur-[14px]"
     >
       {/* Primary Single-Row Header (56px on Desktop) */}
-      <div className="mobile-header-bar narrow-compact-px h-14 px-2.5 sm:px-5 flex items-center justify-between gap-2 lg:grid lg:grid-cols-[minmax(0,1.45fr)_auto_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.2fr)_auto_minmax(0,1fr)] min-[1360px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-3">
-        {/* Left: Sidebar Toggle (Mobile Drawer / Desktop Rail) + Date Navigation + Background Focus Pill */}
+      <div className="mobile-header-bar narrow-compact-px h-14 px-2 sm:px-5 lg:px-3 xl:px-5 flex items-center justify-between gap-1 sm:gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-2 xl:gap-3">
+        {/* Left: Sidebar Toggle (Mobile Drawer) + Date Navigation */}
         <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1 lg:flex-initial lg:w-full lg:justify-self-start">
-          {/* Mobile Menu Trigger (opens slide-over AppSidebar) + Desktop Fallback Toggle */}
+          {/* Mobile Menu Trigger (opens slide-over AppSidebar) */}
           <button
             type="button"
             data-testid="toggle-sidebar-btn"
             onClick={() => setSidebarOpen(!sidebarOpen)}
             aria-label={sidebarOpen ? '收合左側導覽欄' : '展開左側導覽欄'}
             title={sidebarOpen ? '收合左側導覽欄' : '展開左側導覽欄'}
-            className="lg:hidden btn-sky-secondary p-1.5 rounded-xl inline-flex items-center justify-center shrink-0"
+            className="lg:hidden btn-sky-secondary min-w-[28px] sm:min-w-[32px] min-h-[32px] p-1 sm:p-1.5 rounded-xl inline-flex items-center justify-center shrink-0"
           >
             <LucideIcon name="menu" size={16} />
           </button>
 
-          {/* Compact Mobile Brand Mark (hidden below 360px to keep full date legible, and on desktop where AppSidebar shows brand) */}
-          <span className="hidden min-[360px]:inline-flex lg:hidden shrink-0">
+          {/* Compact Tablet/Foldable Brand Mark (shown sm..md to keep mobile phone dates spacious) */}
+          <span className="hidden sm:inline-flex lg:hidden shrink-0">
             <MeiScheduleLogo size="xs" />
           </span>
 
@@ -126,7 +171,7 @@ function TopNavBar() {
               data-testid="nav-today-btn"
               onClick={goToToday}
               title="回到今天 (T)"
-              className="btn-sky-secondary px-2 sm:px-2.5 py-1 rounded-xl text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0"
+              className="btn-sky-secondary min-h-[32px] px-1.5 sm:px-2.5 lg:px-2 xl:px-2.5 py-1 rounded-xl text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center justify-center"
             >
               今天
             </button>
@@ -135,7 +180,7 @@ function TopNavBar() {
               data-testid="nav-prev-btn"
               onClick={() => navigateDate(-stepDays)}
               aria-label="上一區間"
-              className="p-1 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] shrink-0 transition-colors"
+              className="min-w-[26px] min-h-[32px] sm:min-h-[28px] p-0.5 sm:p-1 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] inline-flex items-center justify-center shrink-0 transition-colors"
             >
               <LucideIcon name="chevron-left" size={16} />
             </button>
@@ -144,17 +189,18 @@ function TopNavBar() {
               data-testid="nav-next-btn"
               onClick={() => navigateDate(stepDays)}
               aria-label="下一區間"
-              className="p-1 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] shrink-0 transition-colors"
+              className="min-w-[26px] min-h-[32px] sm:min-h-[28px] p-0.5 sm:p-1 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] inline-flex items-center justify-center shrink-0 transition-colors"
             >
               <LucideIcon name="chevron-right" size={16} />
             </button>
 
             <h1
               data-testid="current-date-heading"
-              className="ml-0.5 sm:ml-1 text-xs sm:text-[15px] font-extrabold text-[var(--text-main)] whitespace-nowrap truncate"
+              className="ml-0.5 sm:ml-1 text-[11px] min-[375px]:text-xs sm:text-[15px] lg:text-xs xl:text-[13.5px] 2xl:text-[15px] font-extrabold text-[var(--text-main)] whitespace-nowrap truncate"
             >
-              <span className="sm:hidden">{formatCompactMobileDate(selectedDate, viewMode)}</span>
-              <span className="hidden sm:inline">{formatHeaderDateRange(selectedDate, viewMode)}</span>
+              <span className="min-[420px]:hidden">{ultraCompactDate}</span>
+              <span className="hidden min-[420px]:inline sm:hidden lg:inline xl:hidden">{compactDate}</span>
+              <span className="hidden sm:inline lg:hidden xl:inline">{fullDate}</span>
             </h1>
           </div>
         </div>
@@ -185,7 +231,7 @@ function TopNavBar() {
                 data-testid={`view-tab-${tab.id}`}
                 onClick={() => setViewMode(tab.id)}
                 title={`${tab.label} (快捷鍵 ${tab.shortcut})`}
-                className={`relative z-10 px-2.5 xl:px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                className={`relative z-10 px-1.5 xl:px-2.5 2xl:px-3 py-1.5 rounded-xl text-[11px] xl:text-xs font-bold inline-flex items-center gap-1 xl:gap-1.5 whitespace-nowrap transition-colors ${
                   active
                     ? 'theme-accent-solid shadow-sm'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -201,7 +247,7 @@ function TopNavBar() {
         {/* Right: Background Focus Pill + Minimal Utility Cluster (Undo/Redo + Right Task Inbox Wing Toggle) */}
         <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink-0 lg:max-w-full lg:justify-self-end">
           <FocusMiniPill />
-          <div className="hidden md:inline-flex items-center gap-0.5 shrink-0">
+          <div className="hidden md:inline-flex lg:hidden xl:inline-flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               data-testid="header-undo-btn"
@@ -209,7 +255,7 @@ function TopNavBar() {
               onClick={() => undo()}
               aria-label="復原上一步"
               title="復原上一步 (Cmd/Ctrl + Z)"
-              className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--surface-subtle)] inline-flex items-center justify-center disabled:opacity-30 transition-colors"
+              className="min-w-[28px] min-h-[28px] p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--surface-subtle)] inline-flex items-center justify-center disabled:opacity-30 transition-colors"
             >
               <LucideIcon name="undo-2" size={15} />
             </button>
@@ -220,7 +266,7 @@ function TopNavBar() {
               onClick={() => redo()}
               aria-label="重做"
               title="重做 (Cmd/Ctrl + Shift + Z)"
-              className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--surface-subtle)] inline-flex items-center justify-center disabled:opacity-30 transition-colors"
+              className="min-w-[28px] min-h-[28px] p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--surface-subtle)] inline-flex items-center justify-center disabled:opacity-30 transition-colors"
             >
               <LucideIcon name="redo-2" size={15} />
             </button>
@@ -233,14 +279,14 @@ function TopNavBar() {
             aria-pressed={inboxDrawerOpen}
             onClick={() => setInboxDrawerOpen(!inboxDrawerOpen)}
             title={inboxDrawerOpen ? '收合右側待辦收件匣 (I)' : '展開右側待辦收件匣 (I)'}
-            className={`px-2 sm:px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-colors ${
+            className={`min-h-[32px] px-1.5 min-[375px]:px-2 sm:px-3 lg:px-2 xl:px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 border transition-colors ${
               inboxDrawerOpen
                 ? 'theme-accent-solid shadow-sm'
                 : 'bg-[var(--surface-subtle)] border-[var(--border-subtle)] text-[var(--text-main)] hover:border-[var(--border-hover)]'
             }`}
           >
             <LucideIcon name={inboxDrawerOpen ? 'panel-right-close' : 'inbox'} size={14} />
-            <span className="hidden min-[375px]:inline">待辦</span>
+            <span className="hidden min-[400px]:inline">待辦</span>
             {unscheduledTaskCount > 0 && (
               <span
                 data-testid="inbox-toggle-badge"
@@ -282,7 +328,7 @@ function TopNavBar() {
                 data-um-tab-active={active ? 'true' : 'false'}
                 data-testid={`mobile-view-tab-${tab.id}`}
                 onClick={() => setViewMode(tab.id)}
-                className={`relative z-10 px-1.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                className={`relative z-10 min-h-[32px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                   active
                     ? 'theme-accent-solid shadow-sm'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)] bg-[var(--surface-glass)] border border-[var(--border-subtle)]'

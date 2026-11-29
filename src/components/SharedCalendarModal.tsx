@@ -136,7 +136,7 @@ export default function SharedCalendarModal() {
           <label className="block text-xs font-extrabold text-[var(--text-main)]">
             透過 6 碼邀請碼加入共享日曆
           </label>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col min-[420px]:flex-row items-stretch min-[420px]:items-center gap-2">
             <input
               type="text"
               data-testid="shared-join-code-input"
@@ -147,13 +147,13 @@ export default function SharedCalendarModal() {
               }}
               maxLength={6}
               placeholder="輸入 6 碼邀請碼，例如 MEI248"
-              className="flex-1 px-3 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider bg-[var(--surface-glass)] border border-[var(--border-subtle)] text-[var(--text-main)]"
+              className="flex-1 min-w-0 w-full px-3 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider bg-[var(--surface-glass)] border border-[var(--border-subtle)] text-[var(--text-main)]"
             />
             <button
               type="submit"
               data-testid="shared-join-submit-btn"
               disabled={!inviteInput.trim() || joining}
-              className="btn-sky-primary px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45"
+              className="btn-sky-primary px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45"
             >
               {joining ? (
                 <ClockHandsLoader size={14} label="正在加入共享日曆" data-testid="shared-join-clock-loader" />

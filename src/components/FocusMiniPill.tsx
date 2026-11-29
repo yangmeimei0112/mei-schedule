@@ -11,7 +11,7 @@ import { useScheduleStore } from '../store/useScheduleStore';
  * subtle loading spinner, 1-tap mute/unmute, and 1-tap restore modal.
  */
 export const FocusMiniPill = React.memo(function FocusMiniPill() {
-  const { activeModal, openModal } = useScheduleStore();
+  const { activeModal, inboxDrawerOpen, openModal } = useScheduleStore();
   const { isRunning, remainingSeconds, audio, toggleMute } = useFocusSession();
 
   if (activeModal === 'focus') return null;
@@ -31,11 +31,14 @@ export const FocusMiniPill = React.memo(function FocusMiniPill() {
 
   const activeTitle = audio.musicTrack?.title || audio.ambientTrack?.title || null;
   const desktopLabel = activeTitle || (isRunning ? '專注中' : '線上音樂');
+  const titleVisibilityClass = inboxDrawerOpen
+    ? 'hidden min-[820px]:inline lg:hidden min-[1720px]:inline max-w-[100px] truncate text-[10px] font-semibold opacity-90'
+    : 'hidden min-[820px]:inline lg:hidden min-[1420px]:inline max-w-[88px] 2xl:max-w-[144px] truncate text-[10px] font-semibold opacity-90';
 
   return (
     <div
       data-testid="focus-mini-pill"
-      className="um-chip-enter inline-flex items-center gap-1 pl-2 pr-1 py-1 rounded-full theme-accent-soft border shadow-sm shrink-0 max-w-full"
+      className="um-chip-enter inline-flex items-center gap-1 pl-1.5 min-[375px]:pl-2 pr-1.5 min-[380px]:pr-1 py-0.5 min-h-[32px] rounded-full theme-accent-soft border shadow-sm shrink-0 max-w-full"
     >
       <button
         type="button"
@@ -43,7 +46,7 @@ export const FocusMiniPill = React.memo(function FocusMiniPill() {
         onClick={() => openModal('focus')}
         aria-label="展開專注番茄鐘"
         title={activeTitle ? `正在播放：${activeTitle}，點擊展開專注面板` : '背景專注中，點擊回到專注番茄鐘'}
-        className="inline-flex items-center gap-1.5 text-[11px] font-bold hover:opacity-85 transition-opacity min-w-0"
+        className="inline-flex items-center gap-1 min-[375px]:gap-1.5 min-h-[28px] text-[10px] min-[375px]:text-[11px] font-bold hover:opacity-85 transition-opacity min-w-0"
       >
         {audio.isPlaying ? (
           <AudioLevelBars
@@ -60,7 +63,7 @@ export const FocusMiniPill = React.memo(function FocusMiniPill() {
           />
         )}
         {isRunning ? (
-          <span data-testid="focus-mini-time" className="font-mono font-extrabold tabular-nums shrink-0">
+          <span data-testid="focus-mini-time" className="font-mono font-extrabold tabular-nums tracking-tight shrink-0">
             {mins}:{secs}
           </span>
         ) : (
@@ -78,10 +81,7 @@ export const FocusMiniPill = React.memo(function FocusMiniPill() {
             className="animate-spin theme-accent-text shrink-0"
           />
         )}
-        <span
-          data-testid="focus-mini-track-title"
-          className="hidden md:inline max-w-[104px] xl:max-w-[140px] truncate text-[10px] font-semibold opacity-90"
-        >
+        <span data-testid="focus-mini-track-title" className={titleVisibilityClass}>
           {desktopLabel}
         </span>
       </button>
@@ -95,7 +95,7 @@ export const FocusMiniPill = React.memo(function FocusMiniPill() {
         }}
         aria-label={audio.isMuted ? '取消靜音' : '靜音專注音訊'}
         title={audio.isMuted ? '取消靜音' : '快速靜音'}
-        className="w-6 h-6 rounded-full inline-flex items-center justify-center bg-[var(--surface-glass)] hover:bg-[var(--accent-soft-hover)] theme-accent-deep transition-colors shrink-0"
+        className="hidden min-[380px]:inline-flex w-7 h-7 rounded-full items-center justify-center bg-[var(--surface-glass)] hover:bg-[var(--accent-soft-hover)] theme-accent-deep transition-colors shrink-0"
       >
         <LucideIcon name={audio.isMuted ? 'volume-x' : 'volume-2'} size={12} />
       </button>

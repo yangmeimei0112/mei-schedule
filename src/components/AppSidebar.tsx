@@ -349,7 +349,7 @@ function AppSidebar({ conflictCount, onFocusQuickCapture }: AppSidebarProps) {
       >
         {/* 1. Brand Identity + Collapse Control + Primary CTA + Search */}
         <div
-          className={`shrink-0 border-b border-[var(--border-subtle)] ${
+          className={`landscape-sidebar-header shrink-0 border-b border-[var(--border-subtle)] ${
             isRailDesktop ? 'p-3 lg:px-2 lg:py-2.5' : 'p-3'
           } space-y-2`}
         >
@@ -470,7 +470,7 @@ function AppSidebar({ conflictCount, onFocusQuickCapture }: AppSidebarProps) {
 
         {/* 2. Scrollable Body: Labeled Tools + Mini Month + Calendars */}
         <div
-          className={`flex-1 overflow-y-auto overflow-x-hidden ${
+          className={`landscape-sidebar-body flex-1 overflow-y-auto overflow-x-hidden ${
             isRailDesktop ? 'p-2.5 lg:px-2 lg:py-2' : 'p-2.5'
           } space-y-2.5`}
         >
@@ -721,7 +721,7 @@ function AppSidebar({ conflictCount, onFocusQuickCapture }: AppSidebarProps) {
 
         {/* 3. Pinned Utility Footer: Isolated 3-Theme + Dark/Light Controls + Member Account */}
         <div
-          className={`shrink-0 border-t border-[var(--border-subtle)] pb-safe ${
+          className={`landscape-sidebar-footer shrink-0 border-t border-[var(--border-subtle)] pb-safe ${
             isRailDesktop ? 'p-3 lg:px-2 lg:py-2.5' : 'p-3'
           } space-y-2`}
         >

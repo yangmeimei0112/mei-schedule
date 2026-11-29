@@ -94,19 +94,19 @@ function TaskInboxDrawer() {
 
   return (
     <>
-      {/* Mobile / Tablet Backdrop */}
+      {/* Mobile / Tablet / Laptop Slide-Over Backdrop (< 2xl) */}
       <div
         data-testid="right-inbox-drawer-overlay"
         {...backdropGuard}
-        className="um-backdrop-enter lg:hidden fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-sm"
+        className="um-backdrop-enter 2xl:hidden fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-sm"
         aria-hidden="true"
       />
 
-      {/* Right Wing Docked Panel (Desktop) / Right Slide-Over Drawer (Mobile/Tablet) */}
+      {/* Right Wing Docked Panel (>= 2xl / 1536px) / Right Slide-Over Drawer (< 2xl) */}
       <aside
         data-testid="task-inbox-drawer"
         aria-label="待辦收件匣面板"
-        className="um-drawer-right-enter app-right-wing-surface fixed inset-y-0 right-0 z-50 lg:sticky lg:top-0 lg:z-20 h-[100dvh] w-[88vw] max-w-[340px] lg:w-[316px] xl:w-[330px] shrink-0 border-l border-[var(--border-subtle)] shadow-2xl lg:shadow-none flex flex-col pt-safe"
+        className="um-drawer-right-enter app-right-wing-surface fixed inset-y-0 right-0 z-50 2xl:sticky 2xl:top-0 2xl:z-20 h-[100dvh] w-[88vw] max-w-[340px] 2xl:w-[320px] shrink-0 border-l border-[var(--border-subtle)] shadow-2xl 2xl:shadow-none flex flex-col pt-safe"
       >
         {/* Header */}
         <div className="shrink-0 px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">

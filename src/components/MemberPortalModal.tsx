@@ -612,13 +612,13 @@ export default function MemberPortalModal({
                       setLoginError('');
                       setRegError('');
                     }}
-                    className={`relative z-10 flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-xs font-bold transition-colors ${
+                    className={`relative z-10 flex flex-col min-[380px]:flex-row items-center justify-center gap-1 min-[380px]:gap-1.5 py-2 px-1 min-[380px]:px-2 rounded-xl text-[11px] min-[380px]:text-xs font-bold whitespace-nowrap transition-colors ${
                       active
                         ? 'theme-accent-solid shadow-sm'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
                     }`}
                   >
-                    <LucideIcon name={tab.icon} size={14} />
+                    <LucideIcon name={tab.icon} size={14} className="shrink-0" />
                     <span>{tab.label}</span>
                   </button>
                 );
@@ -676,12 +676,12 @@ export default function MemberPortalModal({
                 </button>
 
                 <div className="rounded-2xl p-4 bg-[var(--surface-subtle)] border border-[var(--border-subtle)] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs font-bold text-[var(--text-main)] inline-flex items-center gap-1.5">
-                      <LucideIcon name={bioCap.icon} size={15} className="theme-accent-text" />
+                      <LucideIcon name={bioCap.icon} size={15} className="theme-accent-text shrink-0" />
                       <span>W3C Passkey 生物辨識金鑰</span>
                     </span>
-                    <span className="text-[11px] text-[var(--text-muted)]">
+                    <span className="text-[11px] text-[var(--text-muted)] whitespace-nowrap shrink-0">
                       {bioCap.webAuthnAvailable ? '支援此裝置' : '需支援瀏覽器'}
                     </span>
                   </div>

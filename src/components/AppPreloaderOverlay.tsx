@@ -144,7 +144,7 @@ export const AppPreloaderOverlay = React.memo(function AppPreloaderOverlay({
           data-testid="silent-preload-indicator"
           role="status"
           aria-live="polite"
-          className="fixed right-4 bottom-20 sm:bottom-6 z-40 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--surface-glass-strong)] text-[var(--text-main)] border border-[var(--border-subtle)] shadow-md text-[11px] font-semibold pointer-events-none toast-spring-enter"
+          className="fixed right-3 sm:right-4 top-[6.5rem] lg:top-[4.25rem] z-30 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--surface-glass-strong)] text-[var(--text-main)] border border-[var(--border-subtle)] shadow-md text-[11px] font-semibold pointer-events-none toast-spring-enter"
         >
           <LucideIcon
             name={silentStatus === 'ready' ? 'circle-check' : 'loader-2'}

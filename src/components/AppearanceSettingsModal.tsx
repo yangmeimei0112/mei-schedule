@@ -231,13 +231,13 @@ export default function AppearanceSettingsModal() {
                   type="button"
                   data-testid={`modal-colormode-${modeId}`}
                   onClick={() => handleSelectColorMode(modeId)}
-                  className={`py-2.5 px-3 rounded-xl text-xs font-bold border inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`py-2 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold border inline-flex flex-col min-[380px]:flex-row items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors ${
                     active
                       ? 'theme-accent-solid'
                       : 'bg-[var(--surface-subtle)] border-[var(--border-subtle)] text-[var(--text-main)] hover:border-[var(--border-hover)]'
                   }`}
                 >
-                  <LucideIcon name={icon} size={14} />
+                  <LucideIcon name={icon} size={14} className="shrink-0" />
                   <span>{label}</span>
                 </button>
               );
@@ -247,7 +247,7 @@ export default function AppearanceSettingsModal() {
 
         {/* 3. Studio Hub Return Dock Visibility (顯示 / 貼邊微露 / 完全隱藏) */}
         <section data-testid="dock-visibility-control" className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <h3 className="text-xs font-extrabold text-[var(--text-muted)] uppercase tracking-wider">
               返回咩創意大廳懸浮按鈕
             </h3>
@@ -274,13 +274,13 @@ export default function AppearanceSettingsModal() {
                   type="button"
                   data-testid={`dock-mode-${modeId}`}
                   onClick={() => handleSelectDockMode(modeId)}
-                  className={`py-2.5 px-2.5 sm:px-3 rounded-xl text-xs font-bold border inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`py-2 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold border inline-flex flex-col min-[380px]:flex-row items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors ${
                     active
                       ? 'theme-accent-solid'
                       : 'bg-[var(--surface-subtle)] border-[var(--border-subtle)] text-[var(--text-main)] hover:border-[var(--border-hover)]'
                   }`}
                 >
-                  <LucideIcon name={icon} size={14} />
+                  <LucideIcon name={icon} size={14} className="shrink-0" />
                   <span>{label}</span>
                 </button>
               );

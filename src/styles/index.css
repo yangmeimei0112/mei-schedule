@@ -1115,10 +1115,10 @@ html.color-mode-transitioning .squircle-icon-badge {
   }
 }
 
-/* 行動端 (<768px) 智慧避讓 mei-dock.js 膠囊與貼邊微露拉條：
-   - 桌機/平板 (>=640px) 靠右下角，100% 避開全高左側導覽側欄底部
+/* 行動端 (<640px) 智慧避讓 mei-dock.js 膠囊與貼邊微露拉條：
+   - 摺疊內螢幕 / 平板 / 桌機 (>=640px) 無底部導覽列，固定靠右下角避開全高左側欄
    - 手機 (<640px) 自動切回左下角並抬升於底部導覽列上方，避開右下角「+」懸浮鍵 */
-@media (max-width: 767px) {
+@media (max-width: 639px) {
   #mei-studio-dock-root.pos-bottom-left,
   #mei-studio-dock-root.pos-bottom-right {
     bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px)) !important;
@@ -1128,9 +1128,7 @@ html.color-mode-transitioning .squircle-icon-badge {
   #mei-dock-edge-tab.pos-bottom-right {
     bottom: calc(8.75rem + env(safe-area-inset-bottom, 0px)) !important;
   }
-}
 
-@media (max-width: 639px) {
   #mei-studio-dock-root.pos-bottom-right {
     right: auto !important;
     left: 12px !important;
@@ -1320,6 +1318,33 @@ body.tray-route #mei-dock-edge-tab {
   .landscape-compact-drawer-bar {
     padding-top: 0.5rem !important;
     padding-bottom: 0.5rem !important;
+  }
+
+  .app-sidebar-surface {
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+  }
+
+  .landscape-sidebar-header {
+    padding: 0.5rem 0.75rem !important;
+  }
+
+  .landscape-sidebar-header > * + * {
+    margin-top: 0.35rem !important;
+  }
+
+  .landscape-sidebar-body {
+    flex: 0 0 auto !important;
+    overflow-y: visible !important;
+    padding: 0.5rem 0.625rem !important;
+  }
+
+  .landscape-sidebar-footer {
+    padding: 0.5rem 0.75rem !important;
+  }
+
+  .landscape-sidebar-footer > * + * {
+    margin-top: 0.35rem !important;
   }
 
   [data-testid="studio-toast"] {

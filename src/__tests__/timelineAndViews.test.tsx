@@ -2,6 +2,12 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import App from '../App';
+import {
+  formatCompactMobileDate,
+  formatHeaderDateRange,
+  formatUltraCompactDate,
+  getWeekBounds
+} from '../components/TopNavBar';
 import { SEED_EVT_DEEP_WORK } from '../data/seedData';
 
 describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Command Palette', () => {
@@ -220,5 +226,43 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
       expect(screen.queryByTestId('event-detail-drawer')).toBeNull();
       expect(screen.getAllByText('全天團隊靈感日').length).toBeGreaterThan(0);
     });
+  });
+
+  it('aligns TopNavBar week date range with WeekGridView on Sundays when weekStartsOn=1 (P1-1 regression)', () => {
+    // 2026-11-29 is a Sunday; with Monday-start (weekStartsOn=1), it belongs to Mon 11/23 - Sun 11/29
+    const boundsMonStart = getWeekBounds(new Date(2026, 10, 29), 1);
+    expect(boundsMonStart.start.getMonth()).toBe(10);
+    expect(boundsMonStart.start.getDate()).toBe(23);
+    expect(boundsMonStart.end.getMonth()).toBe(10);
+    expect(boundsMonStart.end.getDate()).toBe(29);
+
+    expect(formatHeaderDateRange('2026-11-29', 'week', 1)).toBe('2026 / 11/23 – 11/29');
+    expect(formatCompactMobileDate('2026-11-29', 'week', 1)).toBe('11/23–11/29');
+    expect(formatUltraCompactDate('2026-11-29', 'week', 1)).toBe('11/23–11/29');
+
+    // With Sunday-start (weekStartsOn=0), Sunday 2026-11-29 starts the 11/29 - 12/5 week
+    expect(formatHeaderDateRange('2026-11-29', 'week', 0)).toBe('2026 / 11/29 – 12/5');
+    expect(formatCompactMobileDate('2026-11-29', 'week', 0)).toBe('11/29–12/5');
+  });
+
+  it('keeps MobileBottomNav month/week toggle label accurate to the active view (P1-5 regression)', async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+
+    const monthBtn = screen.getByTestId('bottom-nav-month');
+    // From day view, clicking bottom-nav-month switches to Month view and displays 月總覽
+    fireEvent.click(monthBtn);
+    expect(screen.getByTestId('month-view')).toBeInTheDocument();
+    expect(monthBtn).toHaveTextContent('月總覽');
+
+    // Clicking again toggles to Week view and accurately displays 週視圖
+    fireEvent.click(monthBtn);
+    expect(screen.getByTestId('week-grid-view')).toBeInTheDocument();
+    expect(monthBtn).toHaveTextContent('週視圖');
+
+    // Clicking once more returns to Month view and displays 月總覽
+    fireEvent.click(monthBtn);
+    expect(screen.getByTestId('month-view')).toBeInTheDocument();
+    expect(monthBtn).toHaveTextContent('月總覽');
   });
 });

@@ -312,17 +312,17 @@ export const BellToggleButton = React.memo(function BellToggleButton({
             className={`um-bell-slash ${active ? 'is-active' : 'is-muted'}`}
           />
         </svg>
-        {badge !== undefined && (
-          <span
-            className={`um-bell-badge absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-1 rounded-full text-[9px] font-mono font-extrabold flex items-center justify-center theme-accent-solid ${
-              active ? 'is-visible' : 'is-hidden'
-            }`}
-          >
-            {badge}
-          </span>
-        )}
       </span>
-      <span>{label}</span>
+      <span className="whitespace-nowrap">{label}</span>
+      {badge !== undefined && (
+        <span
+          className={`um-bell-badge px-1.5 py-0.5 rounded-full text-[9px] font-mono font-extrabold leading-none inline-flex items-center justify-center theme-accent-solid shrink-0 ${
+            active ? 'is-visible' : 'is-hidden'
+          }`}
+        >
+          {badge}
+        </span>
+      )}
     </button>
   );
 });

@@ -77,7 +77,7 @@ function MobileBottomNav({ onOpenCreateEvent }: MobileBottomNavProps) {
             }`}
           >
             <LucideIcon name="calendar-days" size={18} />
-            <span>{viewMode === 'month' ? '週視圖' : '月總覽'}</span>
+            <span>{viewMode === 'week' ? '週視圖' : '月總覽'}</span>
           </button>
 
           <button
