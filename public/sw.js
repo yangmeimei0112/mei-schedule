@@ -36,8 +36,18 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Bypass external cloud API calls (Supabase Auth/Rest/Realtime)
+  // Bypass external cloud API calls (Supabase Auth/Rest/Realtime) and external audio streams
   if (url.origin !== self.location.origin) return;
+
+  // Defensively bypass API routes, byte-range requests, and audio/video media streams
+  if (
+    url.pathname.startsWith('/api/') ||
+    req.headers.has('range') ||
+    req.destination === 'audio' ||
+    req.destination === 'video'
+  ) {
+    return;
+  }
 
   // Navigation requests: Network-first with fast offline fallback
   if (req.mode === 'navigate') {

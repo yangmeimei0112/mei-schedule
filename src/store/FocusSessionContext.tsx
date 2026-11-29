@@ -9,10 +9,10 @@ import React, {
 } from 'react';
 import {
   focusAudioEngine,
-  type FocusAmbientId,
   type FocusAudioSnapshot,
-  type FocusMusicTrackId
+  type FocusLoopMode
 } from '../services/focusAudioEngine';
+import type { OnlineAudioTrack } from '../services/onlineMusicService';
 import { sendInstantNotification, triggerLightHaptic } from '../services/notificationBridge';
 import { useScheduleStore } from './useScheduleStore';
 
@@ -29,15 +29,22 @@ export interface FocusSessionContextValue {
   toggleRun: () => void;
   resetTimer: () => void;
   completeNow: (closeAfter?: boolean) => void;
-  selectTrack: (trackId: FocusMusicTrackId) => void;
-  selectAmbient: (ambientId: FocusAmbientId) => void;
+  selectMusicTrack: (track: OnlineAudioTrack, queue?: OnlineAudioTrack[], autoPlay?: boolean) => void;
+  clearMusicTrack: () => void;
+  selectAmbientTrack: (track: OnlineAudioTrack | null, autoPlay?: boolean) => void;
+  playNextTrack: () => void;
+  playPrevTrack: () => void;
+  setMusicLoopMode: (mode: FocusLoopMode) => void;
   setMusicVolume: (volume: number) => void;
   setAmbientVolume: (volume: number) => void;
   toggleMute: () => void;
   toggleAudioPlay: () => void;
+  retryPlayback: () => void;
+  toggleFavoriteTrack: (track: OnlineAudioTrack) => void;
   setAutoSync: (enabled: boolean) => void;
   setChimeEnabled: (enabled: boolean) => void;
   loadLocalAudioFile: (file: File) => void;
+  selectLocalAudioFile: () => void;
   clearLocalAudioFile: () => void;
   previewChime: () => void;
 }
@@ -48,8 +55,8 @@ const FocusSessionContext = createContext<FocusSessionContextValue | null>(null)
  * Isolated Background Focus Timer & Audio State Provider:
  * - Decoupled from ScheduleStoreContext so 1-second timer ticks & audio updates
  *   NEVER re-render TimelineView / WeekGridView / MonthView / AgendaListView.
- * - Persists running countdown and royalty-free light music seamlessly when
- *   FocusTimerModal is closed so users can browse their calendar uninterrupted.
+ * - Persists running countdown and online light music/ambient streams seamlessly
+ *   when FocusTimerModal is closed so users can browse their calendar uninterrupted.
  */
 export function FocusSessionProvider({ children }: { children: React.ReactNode }) {
   const {
@@ -253,12 +260,34 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     ]
   );
 
-  const selectTrack = useCallback((trackId: FocusMusicTrackId) => {
-    focusAudioEngine.setTrack(trackId);
+  const selectMusicTrack = useCallback(
+    (track: OnlineAudioTrack, queue?: OnlineAudioTrack[], autoPlay = true) => {
+      focusAudioEngine.selectMusicTrack(track, queue, autoPlay);
+    },
+    []
+  );
+
+  const clearMusicTrack = useCallback(() => {
+    focusAudioEngine.clearMusicTrack();
   }, []);
 
-  const selectAmbient = useCallback((ambientId: FocusAmbientId) => {
-    focusAudioEngine.setAmbient(ambientId);
+  const selectAmbientTrack = useCallback(
+    (track: OnlineAudioTrack | null, autoPlay = true) => {
+      focusAudioEngine.selectAmbientTrack(track, autoPlay);
+    },
+    []
+  );
+
+  const playNextTrack = useCallback(() => {
+    focusAudioEngine.playNextTrack();
+  }, []);
+
+  const playPrevTrack = useCallback(() => {
+    focusAudioEngine.playPrevTrack();
+  }, []);
+
+  const setMusicLoopMode = useCallback((mode: FocusLoopMode) => {
+    focusAudioEngine.setMusicLoopMode(mode);
   }, []);
 
   const setMusicVolume = useCallback((volume: number) => {
@@ -277,6 +306,14 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     focusAudioEngine.togglePlay();
   }, []);
 
+  const retryPlayback = useCallback(() => {
+    focusAudioEngine.retryPlayback();
+  }, []);
+
+  const toggleFavoriteTrack = useCallback((track: OnlineAudioTrack) => {
+    focusAudioEngine.toggleFavorite(track);
+  }, []);
+
   const setAutoSync = useCallback((enabled: boolean) => {
     focusAudioEngine.setAutoSyncWithTimer(enabled);
   }, []);
@@ -287,7 +324,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
 
   const loadLocalAudioFile = useCallback(
     (file: File) => {
-      const res = focusAudioEngine.loadLocalFile(file);
+      const res = focusAudioEngine.loadLocalFile(file, true);
       if (res.success && res.fileName) {
         showToast(`已載入本機音檔「${res.fileName}」`, { icon: 'music' });
       } else {
@@ -297,9 +334,13 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     [showToast]
   );
 
+  const selectLocalAudioFile = useCallback(() => {
+    focusAudioEngine.selectLocalFile(true);
+  }, []);
+
   const clearLocalAudioFile = useCallback(() => {
     focusAudioEngine.clearLocalFile();
-    showToast('已清除本機音檔並切換回晴空鋼琴', { icon: 'music' });
+    showToast('已清除本機音檔', { icon: 'music' });
   }, [showToast]);
 
   const previewChime = useCallback(() => {
@@ -320,15 +361,22 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
       toggleRun,
       resetTimer,
       completeNow,
-      selectTrack,
-      selectAmbient,
+      selectMusicTrack,
+      clearMusicTrack,
+      selectAmbientTrack,
+      playNextTrack,
+      playPrevTrack,
+      setMusicLoopMode,
       setMusicVolume,
       setAmbientVolume,
       toggleMute,
       toggleAudioPlay,
+      retryPlayback,
+      toggleFavoriteTrack,
       setAutoSync,
       setChimeEnabled,
       loadLocalAudioFile,
+      selectLocalAudioFile,
       clearLocalAudioFile,
       previewChime
     }),
@@ -345,15 +393,22 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
       toggleRun,
       resetTimer,
       completeNow,
-      selectTrack,
-      selectAmbient,
+      selectMusicTrack,
+      clearMusicTrack,
+      selectAmbientTrack,
+      playNextTrack,
+      playPrevTrack,
+      setMusicLoopMode,
       setMusicVolume,
       setAmbientVolume,
       toggleMute,
       toggleAudioPlay,
+      retryPlayback,
+      toggleFavoriteTrack,
       setAutoSync,
       setChimeEnabled,
       loadLocalAudioFile,
+      selectLocalAudioFile,
       clearLocalAudioFile,
       previewChime
     ]

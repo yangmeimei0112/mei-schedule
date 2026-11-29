@@ -157,8 +157,6 @@ function TopNavBar() {
               <span className="hidden sm:inline">{formatHeaderDateRange(selectedDate, viewMode)}</span>
             </h1>
           </div>
-
-          <FocusMiniPill />
         </div>
 
         {/* Center: Clean 5-View Segmented Switcher (Desktop >= lg, anchored in fixed center grid column) */}
@@ -200,8 +198,9 @@ function TopNavBar() {
           })}
         </div>
 
-        {/* Right: Minimal Utility Cluster (Undo/Redo + Right Task Inbox Wing Toggle) */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 lg:justify-self-end">
+        {/* Right: Background Focus Pill + Minimal Utility Cluster (Undo/Redo + Right Task Inbox Wing Toggle) */}
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink-0 lg:max-w-full lg:justify-self-end">
+          <FocusMiniPill />
           <div className="hidden md:inline-flex items-center gap-0.5 shrink-0">
             <button
               type="button"

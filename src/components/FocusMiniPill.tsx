@@ -5,9 +5,10 @@ import { useFocusSession } from '../store/FocusSessionContext';
 import { useScheduleStore } from '../store/useScheduleStore';
 
 /**
- * Compact header/bar background Focus & Light Music indicator pill:
- * Visible ONLY when FocusTimerModal is closed while timer or music is running.
- * Displays live countdown, 3-bar GPU audio visualizer, 1-tap mute/unmute, and 1-tap restore modal.
+ * Compact header/bar background Focus & Online Audio indicator pill:
+ * Visible ONLY when FocusTimerModal is closed while timer or audio is running.
+ * Displays live countdown, 3-bar GPU audio visualizer, truncated desktop track/station title,
+ * subtle loading spinner, 1-tap mute/unmute, and 1-tap restore modal.
  */
 export const FocusMiniPill = React.memo(function FocusMiniPill() {
   const { activeModal, openModal } = useScheduleStore();
@@ -18,23 +19,39 @@ export const FocusMiniPill = React.memo(function FocusMiniPill() {
 
   const mins = String(Math.floor(remainingSeconds / 60)).padStart(2, '0');
   const secs = String(remainingSeconds % 60).padStart(2, '0');
-  const audioLive = audio.isPlaying && !audio.isMuted;
+  const hasChannelErrorOnly =
+    audio.musicStatus === 'error' &&
+    (!audio.ambientTrack || audio.ambientStatus === 'error' || audio.ambientStatus === 'idle');
+  const audioLive = audio.isPlaying && !audio.isMuted && !hasChannelErrorOnly;
+  const isLoading =
+    audio.isPlaying &&
+    (audio.musicStatus === 'loading' || audio.ambientStatus === 'loading') &&
+    audio.musicStatus !== 'playing' &&
+    audio.ambientStatus !== 'playing';
+
+  const activeTitle = audio.musicTrack?.title || audio.ambientTrack?.title || null;
+  const desktopLabel = activeTitle || (isRunning ? '專注中' : '線上音樂');
 
   return (
     <div
       data-testid="focus-mini-pill"
-      className="um-chip-enter inline-flex items-center gap-1 pl-2 pr-1 py-1 rounded-full theme-accent-soft border shadow-sm shrink-0"
+      className="um-chip-enter inline-flex items-center gap-1 pl-2 pr-1 py-1 rounded-full theme-accent-soft border shadow-sm shrink-0 max-w-full"
     >
       <button
         type="button"
         data-testid="focus-mini-reopen-btn"
         onClick={() => openModal('focus')}
         aria-label="展開專注番茄鐘"
-        title="背景專注中，點擊回到專注番茄鐘"
-        className="inline-flex items-center gap-1.5 text-[11px] font-bold hover:opacity-85 transition-opacity"
+        title={activeTitle ? `正在播放：${activeTitle}，點擊展開專注面板` : '背景專注中，點擊回到專注番茄鐘'}
+        className="inline-flex items-center gap-1.5 text-[11px] font-bold hover:opacity-85 transition-opacity min-w-0"
       >
         {audio.isPlaying ? (
-          <AudioLevelBars active={audioLive} compact data-testid="focus-mini-level-bars" className="theme-accent-text" />
+          <AudioLevelBars
+            active={audioLive}
+            compact
+            data-testid="focus-mini-level-bars"
+            className="theme-accent-text shrink-0"
+          />
         ) : (
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
@@ -43,14 +60,29 @@ export const FocusMiniPill = React.memo(function FocusMiniPill() {
           />
         )}
         {isRunning ? (
-          <span data-testid="focus-mini-time" className="font-mono font-extrabold tabular-nums">
+          <span data-testid="focus-mini-time" className="font-mono font-extrabold tabular-nums shrink-0">
             {mins}:{secs}
           </span>
         ) : (
-          <LucideIcon name="music" size={12} className="theme-accent-text" />
+          <LucideIcon
+            name={audio.musicTrack?.category === 'radio' ? 'radio' : 'music'}
+            size={12}
+            className="theme-accent-text shrink-0"
+          />
         )}
-        <span className="hidden md:inline text-[10px] font-semibold opacity-90">
-          {isRunning ? '專注中' : '輕音樂'}
+        {isLoading && (
+          <LucideIcon
+            name="loader-2"
+            size={11}
+            data-testid="focus-mini-loading"
+            className="animate-spin theme-accent-text shrink-0"
+          />
+        )}
+        <span
+          data-testid="focus-mini-track-title"
+          className="hidden md:inline max-w-[104px] xl:max-w-[140px] truncate text-[10px] font-semibold opacity-90"
+        >
+          {desktopLabel}
         </span>
       </button>
 
@@ -61,9 +93,9 @@ export const FocusMiniPill = React.memo(function FocusMiniPill() {
           e.stopPropagation();
           toggleMute();
         }}
-        aria-label={audio.isMuted ? '取消靜音' : '靜音輕音樂'}
+        aria-label={audio.isMuted ? '取消靜音' : '靜音專注音訊'}
         title={audio.isMuted ? '取消靜音' : '快速靜音'}
-        className="w-6 h-6 rounded-full inline-flex items-center justify-center bg-[var(--surface-glass)] hover:bg-[var(--accent-soft-hover)] theme-accent-deep transition-colors"
+        className="w-6 h-6 rounded-full inline-flex items-center justify-center bg-[var(--surface-glass)] hover:bg-[var(--accent-soft-hover)] theme-accent-deep transition-colors shrink-0"
       >
         <LucideIcon name={audio.isMuted ? 'volume-x' : 'volume-2'} size={12} />
       </button>

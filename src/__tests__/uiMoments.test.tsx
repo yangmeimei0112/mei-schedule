@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import {
   AudioLevelBars,
@@ -15,6 +15,8 @@ import {
   PaperPlaneSendButton,
   StrokeCheckIndicator
 } from '../components/UiMomentsPrimitives';
+import { focusAudioEngine } from '../services/focusAudioEngine';
+import { clearOnlineMusicCacheForTests } from '../services/onlineMusicService';
 import { getThemeMotionConfig, springValue, useBackdropDismissGuard } from '../utils/uiMomentsMotion';
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -45,6 +47,13 @@ function BackdropGuardHarness({ onClose }: { onClose: () => void }) {
 }
 
 describe('v1.6.0 UI Moments Integration & Clean Offline Header', () => {
+  afterEach(() => {
+    cleanup();
+    focusAudioEngine.__resetForTests();
+    clearOnlineMusicCacheForTests();
+    vi.unstubAllGlobals();
+  });
+
   it('enforces zero transition-all, zero hardcoded offline-first banner copy, and complete theme-adaptive & reduced-motion CSS tokens', () => {
     const srcFiles = walkSourceFiles(path.join(ROOT_DIR, 'src'));
     const transitionAllHits: string[] = [];
@@ -215,7 +224,9 @@ describe('v1.6.0 UI Moments Integration & Clean Offline Header', () => {
 
     // F14: CommandPalette ArrowDown/ArrowUp + active pill
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    expect(await screen.findByTestId('command-palette-modal')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('command-palette-modal', {}, { timeout: 5000 })
+    ).toBeInTheDocument();
     expect(screen.getByTestId('command-palette-active-pill')).toBeInTheDocument();
     const cmdInput = screen.getByTestId('command-palette-input');
     fireEvent.keyDown(cmdInput, { key: 'ArrowDown' });
@@ -226,7 +237,9 @@ describe('v1.6.0 UI Moments Integration & Clean Offline Header', () => {
 
     // F7: Appearance Settings Plan Picker Ring
     fireEvent.click(screen.getByTestId('open-appearance-modal-btn'));
-    expect(await screen.findByTestId('appearance-settings-modal')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('appearance-settings-modal', {}, { timeout: 5000 })
+    ).toBeInTheDocument();
     expect(screen.getByTestId('appearance-plan-picker-ring')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('modal-theme-card-warm-journal'));
     expect(screen.getByTestId('modal-theme-card-warm-journal')).toHaveAttribute('data-um-plan-active', 'true');
@@ -234,28 +247,93 @@ describe('v1.6.0 UI Moments Integration & Clean Offline Header', () => {
 
     // F10: Analytics GPU scaleY bars & spotlight KPI cards
     fireEvent.click(screen.getByTestId('open-analytics-modal-btn'));
-    expect(await screen.findByTestId('analytics-dashboard-modal')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('analytics-dashboard-modal', {}, { timeout: 5000 })
+    ).toBeInTheDocument();
     expect(document.querySelectorAll('.um-bar-grow').length).toBe(7);
     fireEvent.click(screen.getByLabelText('關閉統計儀表板'));
 
-    // F5 + F6: Focus Timer BreathAura + AudioLevelBars
-    fireEvent.click(screen.getByTestId('open-focus-modal-btn'));
-    expect(await screen.findByTestId('focus-timer-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('focus-breath-aura')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('focus-track-warm-lofi'));
-    fireEvent.click(screen.getByTestId('focus-timer-toggle-btn'));
-    expect(screen.getByTestId('focus-breath-aura')).toHaveAttribute('data-breath-active', 'true');
-    await waitFor(() => {
-      expect(screen.getByTestId('focus-modal-level-bars')).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByLabelText('關閉番茄鐘'));
+    // F5 + F6: Focus Timer BreathAura + AudioLevelBars with Online Audio Stream
+    class StubAudio {
+      public src: string;
+      public loop = false;
+      public preload = 'auto';
+      public volume = 1;
+      public muted = false;
+      private listeners = new Map<string, Set<() => void>>();
+      constructor(url = '') {
+        this.src = url;
+      }
+      addEventListener(ev: string, cb: () => void) {
+        if (!this.listeners.has(ev)) this.listeners.set(ev, new Set());
+        this.listeners.get(ev)!.add(cb);
+      }
+      removeEventListener(ev: string, cb: () => void) {
+        this.listeners.get(ev)?.delete(cb);
+      }
+      removeAttribute() {}
+      play() {
+        this.listeners.get('playing')?.forEach((cb) => cb());
+        return Promise.resolve();
+      }
+      pause() {
+        this.listeners.get('pause')?.forEach((cb) => cb());
+      }
+    }
+    vi.stubGlobal('Audio', StubAudio);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          page_count: 1,
+          results: [
+            {
+              id: 'um-lofi-1',
+              title: 'Focus Lo-Fi Breeze',
+              creator: 'Calm Studio',
+              url: 'https://prod-1.storage.jamendo.com/?trackid=2037893&format=mp32',
+              duration: 180000,
+              license: 'by',
+              license_version: '4.0'
+            }
+          ]
+        })
+      }))
+    );
 
-    // Background FocusMiniPill shows AudioLevelBars when modal closes while running
-    expect(await screen.findByTestId('focus-mini-level-bars')).toBeInTheDocument();
+    try {
+      fireEvent.click(screen.getByTestId('open-focus-modal-btn'));
+      expect(
+        await screen.findByTestId('focus-timer-modal', {}, { timeout: 5000 })
+      ).toBeInTheDocument();
+      expect(screen.getByTestId('focus-breath-aura')).toBeInTheDocument();
+      const onlineTrackBtn = await screen.findByTestId(
+        'focus-result-play-ov-jamendo-um-lofi-1',
+        {},
+        { timeout: 5000 }
+      );
+      fireEvent.click(onlineTrackBtn);
+      fireEvent.click(screen.getByTestId('focus-timer-toggle-btn'));
+      expect(screen.getByTestId('focus-breath-aura')).toHaveAttribute('data-breath-active', 'true');
+      await waitFor(() => {
+        expect(screen.getByTestId('focus-modal-level-bars')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByLabelText('關閉番茄鐘'));
+
+      // Background FocusMiniPill shows AudioLevelBars & track title when modal closes while running
+      expect(await screen.findByTestId('focus-mini-level-bars')).toBeInTheDocument();
+      expect(screen.getByTestId('focus-mini-track-title')).toHaveTextContent('Focus Lo-Fi Breeze');
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
     // F9: Shared Calendar CopyMorphButton
     fireEvent.click(screen.getByTestId('open-shared-modal-btn'));
-    expect(await screen.findByTestId('shared-calendar-modal')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('shared-calendar-modal', {}, { timeout: 5000 })
+    ).toBeInTheDocument();
     const copyBtn = document.querySelector<HTMLButtonElement>('[data-testid^="copy-invite-code-"]');
     expect(copyBtn).not.toBeNull();
     if (copyBtn) {
@@ -268,7 +346,7 @@ describe('v1.6.0 UI Moments Integration & Clean Offline Header', () => {
 
     // F11: EventDetailDrawer BellToggleButton
     fireEvent.click(screen.getByTestId('mobile-quick-add-fab'));
-    const bellBtn = await screen.findByTestId('event-detail-reminder-bell');
+    const bellBtn = await screen.findByTestId('event-detail-reminder-bell', {}, { timeout: 5000 });
     expect(bellBtn).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(bellBtn);
     expect(bellBtn).toHaveAttribute('aria-checked', 'false');

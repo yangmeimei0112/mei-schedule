@@ -287,7 +287,7 @@ function AppSidebar({ conflictCount, onFocusQuickCapture }: AppSidebarProps) {
       id: 'focus',
       testId: 'open-focus-modal-btn',
       label: '專注番茄鐘',
-      hint: '專注計時與無版權輕音樂 (F)',
+      hint: '專注計時與線上輕音樂 (F)',
       icon: 'timer',
       badge: <SidebarFocusBadge />,
       railDot: false
