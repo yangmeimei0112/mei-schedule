@@ -11,6 +11,8 @@ import type {
 
 // ============================================================================
 // Local-First Persistence Engine — IndexedDB -> localStorage -> In-Memory Map
+// Epoch-isolated & per-epoch serialized to prevent stale async writes from
+// clobbering newer user edits or subsequent test IDBFactory instances.
 // ============================================================================
 
 export const SCHEDULE_DB_NAME = 'mei_schedule_db_v1';
@@ -29,6 +31,10 @@ export interface LocalHydrationResult {
   backend: StorageBackendKind;
 }
 
+export interface LoadInitialStateOptions {
+  signal?: AbortSignal;
+}
+
 interface LocalFallbackEnvelope {
   seededV1: boolean;
   lastSyncedAt: string | null;
@@ -41,13 +47,39 @@ interface LocalFallbackEnvelope {
   syncQueue: SyncQueueItem[];
 }
 
+type OpenDbOutcome =
+  | { status: 'ready'; db: IDBDatabase }
+  | { status: 'fallback' }
+  | { status: 'stale' };
+
 const SNAPSHOT_STORES = ['calendars', 'events', 'tasks', 'comments', 'focusSessions'] as const;
+const ALL_IDB_STORES = [
+  'calendars',
+  'events',
+  'tasks',
+  'comments',
+  'focusSessions',
+  'preferences',
+  'syncQueue',
+  'meta'
+] as const;
 const TAB_SENDER_ID = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+let storageEpoch = 0;
 let activeIdbFactory: IDBFactory | null = null;
+let activeDbInstance: IDBDatabase | null = null;
 let cachedDbPromise: Promise<IDBDatabase> | null = null;
 let activeBackend: StorageBackendKind = 'indexeddb';
+let opQueue: Promise<void> = Promise.resolve();
 const memoryStore = new Map<string, string>();
+const pendingBroadcastHandles = new Set<{
+  timer: ReturnType<typeof setTimeout>;
+  channel: BroadcastChannel;
+}>();
+
+function isStaleEpoch(epoch: number): boolean {
+  return epoch !== storageEpoch;
+}
 
 function createEmptyEnvelope(): LocalFallbackEnvelope {
   return {
@@ -61,6 +93,49 @@ function createEmptyEnvelope(): LocalFallbackEnvelope {
     preferences: null,
     syncQueue: []
   };
+}
+
+function createEmptyHydrationResult(): LocalHydrationResult {
+  return {
+    snapshot: {
+      calendars: [],
+      events: [],
+      tasks: [],
+      comments: [],
+      focusSessions: []
+    },
+    preferences: null,
+    syncQueue: [],
+    lastSyncedAt: null,
+    seeded: false,
+    backend: activeBackend
+  };
+}
+
+function runSerialized<T>(
+  epoch: number,
+  fn: () => Promise<T>,
+  staleFallback: () => T
+): Promise<T> {
+  if (isStaleEpoch(epoch)) {
+    return Promise.resolve(staleFallback());
+  }
+
+  const task = opQueue.then(async () => {
+    if (isStaleEpoch(epoch)) {
+      return staleFallback();
+    }
+    return fn();
+  });
+
+  const settled = task.then(
+    () => undefined,
+    () => undefined
+  );
+  if (!isStaleEpoch(epoch)) {
+    opQueue = settled;
+  }
+  return task;
 }
 
 function getSafeLocalStorage(): Storage | null {
@@ -79,7 +154,10 @@ function getSafeLocalStorage(): Storage | null {
   }
 }
 
-function readFallbackEnvelope(): LocalFallbackEnvelope {
+function readFallbackEnvelope(epoch: number): LocalFallbackEnvelope {
+  if (isStaleEpoch(epoch)) {
+    return createEmptyEnvelope();
+  }
   const ls = getSafeLocalStorage();
   if (ls) {
     activeBackend = 'localstorage';
@@ -108,7 +186,8 @@ function readFallbackEnvelope(): LocalFallbackEnvelope {
   return createEmptyEnvelope();
 }
 
-function writeFallbackEnvelope(envelope: LocalFallbackEnvelope): void {
+function writeFallbackEnvelope(envelope: LocalFallbackEnvelope, epoch: number): void {
+  if (isStaleEpoch(epoch)) return;
   const serialized = JSON.stringify(envelope);
   const ls = getSafeLocalStorage();
   if (ls) {
@@ -120,6 +199,7 @@ function writeFallbackEnvelope(envelope: LocalFallbackEnvelope): void {
       // QuotaExceededError or SecurityError -> degrade to memory
     }
   }
+  if (isStaleEpoch(epoch)) return;
   memoryStore.set(SCHEDULE_FALLBACK_STORAGE_KEY, serialized);
   activeBackend = 'memory';
 }
@@ -133,30 +213,64 @@ function getCurrentIdbFactory(): IDBFactory | null {
   }
 }
 
-async function openDatabase(): Promise<IDBDatabase | null> {
+function safeCloseDb(db: IDBDatabase | null): void {
+  if (!db) return;
+  try {
+    db.close();
+  } catch {
+    // Ignore close errors on already-closed IDB instances
+  }
+}
+
+async function openDatabase(expectedEpoch: number): Promise<OpenDbOutcome> {
+  if (isStaleEpoch(expectedEpoch)) {
+    return { status: 'stale' };
+  }
+
   const currentFactory = getCurrentIdbFactory();
   if (!currentFactory) {
     cachedDbPromise = null;
     activeIdbFactory = null;
+    safeCloseDb(activeDbInstance);
+    activeDbInstance = null;
     activeBackend = getSafeLocalStorage() ? 'localstorage' : 'memory';
-    return null;
+    return { status: 'fallback' };
   }
 
   // Handle Vitest fake-indexeddb factory replacement cleanly across tests
   if (currentFactory !== activeIdbFactory) {
+    safeCloseDb(activeDbInstance);
+    activeDbInstance = null;
     cachedDbPromise = null;
     activeIdbFactory = currentFactory;
   }
 
   if (cachedDbPromise) {
+    const existingPromise = cachedDbPromise;
     try {
-      return await cachedDbPromise;
+      const db = await existingPromise;
+      if (isStaleEpoch(expectedEpoch)) {
+        safeCloseDb(db);
+        return { status: 'stale' };
+      }
+      activeDbInstance = db;
+      activeBackend = 'indexeddb';
+      return { status: 'ready', db };
     } catch {
-      cachedDbPromise = null;
+      if (isStaleEpoch(expectedEpoch)) {
+        return { status: 'stale' };
+      }
+      if (cachedDbPromise === existingPromise) {
+        cachedDbPromise = null;
+      }
     }
   }
 
-  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+  if (isStaleEpoch(expectedEpoch)) {
+    return { status: 'stale' };
+  }
+
+  const openPromise = new Promise<IDBDatabase>((resolve, reject) => {
     try {
       const request = currentFactory.open(SCHEDULE_DB_NAME, SCHEDULE_DB_VERSION);
 
@@ -197,8 +311,15 @@ async function openDatabase(): Promise<IDBDatabase | null> {
       };
 
       request.onsuccess = () => {
+        const db = request.result;
+        if (isStaleEpoch(expectedEpoch)) {
+          safeCloseDb(db);
+          reject(new Error('Stale storage epoch'));
+          return;
+        }
+        activeDbInstance = db;
         activeBackend = 'indexeddb';
-        resolve(request.result);
+        resolve(db);
       };
 
       request.onerror = () => {
@@ -209,12 +330,24 @@ async function openDatabase(): Promise<IDBDatabase | null> {
     }
   });
 
+  cachedDbPromise = openPromise;
+
   try {
-    return await cachedDbPromise;
+    const db = await openPromise;
+    if (isStaleEpoch(expectedEpoch)) {
+      safeCloseDb(db);
+      return { status: 'stale' };
+    }
+    return { status: 'ready', db };
   } catch {
-    cachedDbPromise = null;
+    if (isStaleEpoch(expectedEpoch)) {
+      return { status: 'stale' };
+    }
+    if (cachedDbPromise === openPromise) {
+      cachedDbPromise = null;
+    }
     activeBackend = getSafeLocalStorage() ? 'localstorage' : 'memory';
-    return null;
+    return { status: 'fallback' };
   }
 }
 
@@ -242,7 +375,8 @@ function awaitTx(tx: IDBTransaction): Promise<void> {
   });
 }
 
-function broadcastLocalStateChanged(): void {
+function broadcastLocalStateChanged(epoch: number): void {
+  if (isStaleEpoch(epoch)) return;
   if (typeof BroadcastChannel === 'undefined') return;
   try {
     const channel = new BroadcastChannel(SCHEDULE_LOCAL_BROADCAST_CHANNEL);
@@ -251,13 +385,18 @@ function broadcastLocalStateChanged(): void {
       senderId: TAB_SENDER_ID,
       timestamp: Date.now()
     });
-    setTimeout(() => {
-      try {
-        channel.close();
-      } catch {
-        // Ignore close errors
-      }
-    }, 50);
+    const handle = {
+      channel,
+      timer: setTimeout(() => {
+        pendingBroadcastHandles.delete(handle);
+        try {
+          channel.close();
+        } catch {
+          // Ignore close errors
+        }
+      }, 50)
+    };
+    pendingBroadcastHandles.add(handle);
   } catch {
     // Ignore BroadcastChannel restrictions
   }
@@ -268,15 +407,53 @@ export function getStorageBackend(): StorageBackendKind {
 }
 
 export function resetLocalStoreCacheForTests(): void {
+  // Bump epoch first so all in-flight operations from the previous test/session abort cleanly
+  storageEpoch += 1;
+
+  const prevPromise = cachedDbPromise;
+  const prevDb = activeDbInstance;
+
   cachedDbPromise = null;
   activeIdbFactory = null;
+  activeDbInstance = null;
+  opQueue = Promise.resolve();
   memoryStore.clear();
+
+  safeCloseDb(prevDb);
+  if (prevPromise) {
+    void prevPromise
+      .then((db) => {
+        safeCloseDb(db);
+      })
+      .catch(() => {});
+  }
+
+  for (const handle of pendingBroadcastHandles) {
+    clearTimeout(handle.timer);
+    try {
+      handle.channel.close();
+    } catch {
+      // Ignore close errors
+    }
+  }
+  pendingBroadcastHandles.clear();
 }
 
-export async function loadFullLocalState(): Promise<LocalHydrationResult | null> {
-  const db = await openDatabase();
-  if (!db) {
-    const env = readFallbackEnvelope();
+// ============================================================================
+// Internal Unqueued Primitives (Epoch-Guarded, Safe to Compose Inside opQueue)
+// ============================================================================
+
+async function loadFullLocalStateInternal(epoch: number): Promise<LocalHydrationResult | null> {
+  if (isStaleEpoch(epoch)) return null;
+
+  const outcome = await openDatabase(epoch);
+  if (outcome.status === 'stale' || isStaleEpoch(epoch)) {
+    return null;
+  }
+
+  if (outcome.status === 'fallback') {
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return null;
     return {
       snapshot: {
         calendars: env.calendars,
@@ -293,11 +470,9 @@ export async function loadFullLocalState(): Promise<LocalHydrationResult | null>
     };
   }
 
+  const db = outcome.db;
   try {
-    const tx = db.transaction(
-      ['calendars', 'events', 'tasks', 'comments', 'focusSessions', 'preferences', 'syncQueue', 'meta'],
-      'readonly'
-    );
+    const tx = db.transaction([...ALL_IDB_STORES], 'readonly');
     const [calendars, events, tasks, comments, focusSessions, prefsList, syncQueue, seededMeta, lastSyncMeta] =
       await Promise.all([
         idbGetAll<Calendar>(tx.objectStore('calendars')),
@@ -310,6 +485,8 @@ export async function loadFullLocalState(): Promise<LocalHydrationResult | null>
         idbGet<{ key: string; value: boolean }>(tx.objectStore('meta'), 'seeded_v1'),
         idbGet<{ key: string; value: string | null }>(tx.objectStore('meta'), 'last_synced_at')
       ]);
+
+    if (isStaleEpoch(epoch)) return null;
 
     const sortedPrefs = prefsList.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 
@@ -328,7 +505,9 @@ export async function loadFullLocalState(): Promise<LocalHydrationResult | null>
       backend: 'indexeddb'
     };
   } catch {
-    const env = readFallbackEnvelope();
+    if (isStaleEpoch(epoch)) return null;
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return null;
     return {
       snapshot: {
         calendars: env.calendars,
@@ -346,75 +525,58 @@ export async function loadFullLocalState(): Promise<LocalHydrationResult | null>
   }
 }
 
-export async function loadInitialScheduleState(
-  seedFactory: () => { snapshot: ScheduleDataSnapshot; preferences: UserPreferences }
-): Promise<LocalHydrationResult> {
-  const existing = await loadFullLocalState();
-  const isEmpty =
-    !existing ||
-    (existing.snapshot.calendars.length === 0 &&
-      existing.snapshot.events.length === 0 &&
-      existing.snapshot.tasks.length === 0);
+async function setMetaFlagInternal(key: string, value: unknown, epoch: number): Promise<void> {
+  if (isStaleEpoch(epoch)) return;
+  const outcome = await openDatabase(epoch);
+  if (outcome.status === 'stale' || isStaleEpoch(epoch)) return;
 
-  if (!existing || (!existing.seeded && isEmpty)) {
-    const seededData = seedFactory();
-    await saveSnapshot(seededData.snapshot, { broadcast: false });
-    await savePreferences(seededData.preferences, { broadcast: false });
-    await setMetaFlag('seeded_v1', true);
-    return {
-      snapshot: seededData.snapshot,
-      preferences: seededData.preferences,
-      syncQueue: [],
-      lastSyncedAt: null,
-      seeded: true,
-      backend: activeBackend
-    };
-  }
-
-  return existing;
-}
-
-async function setMetaFlag(key: string, value: unknown): Promise<void> {
-  const db = await openDatabase();
-  if (!db) {
-    const env = readFallbackEnvelope();
+  if (outcome.status === 'fallback') {
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return;
     if (key === 'seeded_v1') env.seededV1 = Boolean(value);
     if (key === 'last_synced_at') env.lastSyncedAt = (value as string | null) ?? null;
-    writeFallbackEnvelope(env);
+    writeFallbackEnvelope(env, epoch);
     return;
   }
 
   try {
-    const tx = db.transaction('meta', 'readwrite');
+    const tx = outcome.db.transaction('meta', 'readwrite');
     tx.objectStore('meta').put({ key, value });
     await awaitTx(tx);
   } catch {
-    const env = readFallbackEnvelope();
+    if (isStaleEpoch(epoch)) return;
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return;
     if (key === 'seeded_v1') env.seededV1 = Boolean(value);
     if (key === 'last_synced_at') env.lastSyncedAt = (value as string | null) ?? null;
-    writeFallbackEnvelope(env);
+    writeFallbackEnvelope(env, epoch);
   }
 }
 
-export async function saveSnapshot(
+async function saveSnapshotInternal(
   snapshot: ScheduleDataSnapshot,
-  options: { broadcast?: boolean } = { broadcast: true }
+  options: { broadcast?: boolean },
+  epoch: number
 ): Promise<void> {
-  const db = await openDatabase();
-  if (!db) {
-    const env = readFallbackEnvelope();
+  if (isStaleEpoch(epoch)) return;
+  const outcome = await openDatabase(epoch);
+  if (outcome.status === 'stale' || isStaleEpoch(epoch)) return;
+
+  if (outcome.status === 'fallback') {
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return;
     env.calendars = snapshot.calendars;
     env.events = snapshot.events;
     env.tasks = snapshot.tasks;
     env.comments = snapshot.comments;
     env.focusSessions = snapshot.focusSessions;
-    writeFallbackEnvelope(env);
-    if (options.broadcast !== false) broadcastLocalStateChanged();
+    writeFallbackEnvelope(env, epoch);
+    if (options.broadcast !== false) broadcastLocalStateChanged(epoch);
     return;
   }
 
   try {
-    const tx = db.transaction([...SNAPSHOT_STORES], 'readwrite');
+    const tx = outcome.db.transaction([...SNAPSHOT_STORES], 'readwrite');
     for (const storeName of SNAPSHOT_STORES) {
       const store = tx.objectStore(storeName);
       store.clear();
@@ -425,76 +587,94 @@ export async function saveSnapshot(
     }
     await awaitTx(tx);
   } catch {
-    const env = readFallbackEnvelope();
+    if (isStaleEpoch(epoch)) return;
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return;
     env.calendars = snapshot.calendars;
     env.events = snapshot.events;
     env.tasks = snapshot.tasks;
     env.comments = snapshot.comments;
     env.focusSessions = snapshot.focusSessions;
-    writeFallbackEnvelope(env);
+    writeFallbackEnvelope(env, epoch);
   }
 
-  if (options.broadcast !== false) {
-    broadcastLocalStateChanged();
+  if (!isStaleEpoch(epoch) && options.broadcast !== false) {
+    broadcastLocalStateChanged(epoch);
   }
 }
 
-export async function savePreferences(
+async function savePreferencesInternal(
   preferences: UserPreferences,
-  options: { broadcast?: boolean } = { broadcast: true }
+  options: { broadcast?: boolean },
+  epoch: number
 ): Promise<void> {
-  const db = await openDatabase();
-  if (!db) {
-    const env = readFallbackEnvelope();
+  if (isStaleEpoch(epoch)) return;
+  const outcome = await openDatabase(epoch);
+  if (outcome.status === 'stale' || isStaleEpoch(epoch)) return;
+
+  if (outcome.status === 'fallback') {
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return;
     env.preferences = preferences;
-    writeFallbackEnvelope(env);
-    if (options.broadcast !== false) broadcastLocalStateChanged();
+    writeFallbackEnvelope(env, epoch);
+    if (options.broadcast !== false) broadcastLocalStateChanged(epoch);
     return;
   }
 
   try {
-    const tx = db.transaction('preferences', 'readwrite');
+    const tx = outcome.db.transaction('preferences', 'readwrite');
     const store = tx.objectStore('preferences');
     store.clear();
     store.put(preferences);
     await awaitTx(tx);
   } catch {
-    const env = readFallbackEnvelope();
+    if (isStaleEpoch(epoch)) return;
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return;
     env.preferences = preferences;
-    writeFallbackEnvelope(env);
+    writeFallbackEnvelope(env, epoch);
   }
 
-  if (options.broadcast !== false) {
-    broadcastLocalStateChanged();
+  if (!isStaleEpoch(epoch) && options.broadcast !== false) {
+    broadcastLocalStateChanged(epoch);
   }
 }
 
-export async function loadSyncQueue(): Promise<SyncQueueItem[]> {
-  const db = await openDatabase();
-  if (!db) {
-    return readFallbackEnvelope().syncQueue;
+async function loadSyncQueueInternal(epoch: number): Promise<SyncQueueItem[]> {
+  if (isStaleEpoch(epoch)) return [];
+  const outcome = await openDatabase(epoch);
+  if (outcome.status === 'stale' || isStaleEpoch(epoch)) return [];
+
+  if (outcome.status === 'fallback') {
+    return readFallbackEnvelope(epoch).syncQueue;
   }
 
   try {
-    const tx = db.transaction('syncQueue', 'readonly');
+    const tx = outcome.db.transaction('syncQueue', 'readonly');
     const items = await idbGetAll<SyncQueueItem>(tx.objectStore('syncQueue'));
+    if (isStaleEpoch(epoch)) return [];
     return items.sort((a, b) => a.queuedAt.localeCompare(b.queuedAt));
   } catch {
-    return readFallbackEnvelope().syncQueue;
+    if (isStaleEpoch(epoch)) return [];
+    return readFallbackEnvelope(epoch).syncQueue;
   }
 }
 
-export async function saveSyncQueue(queue: SyncQueueItem[]): Promise<void> {
-  const db = await openDatabase();
-  if (!db) {
-    const env = readFallbackEnvelope();
+async function saveSyncQueueInternal(queue: SyncQueueItem[], epoch: number): Promise<void> {
+  if (isStaleEpoch(epoch)) return;
+  const outcome = await openDatabase(epoch);
+  if (outcome.status === 'stale' || isStaleEpoch(epoch)) return;
+
+  if (outcome.status === 'fallback') {
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return;
     env.syncQueue = queue;
-    writeFallbackEnvelope(env);
+    writeFallbackEnvelope(env, epoch);
     return;
   }
 
   try {
-    const tx = db.transaction('syncQueue', 'readwrite');
+    const tx = outcome.db.transaction('syncQueue', 'readwrite');
     const store = tx.objectStore('syncQueue');
     store.clear();
     for (const item of queue) {
@@ -502,29 +682,162 @@ export async function saveSyncQueue(queue: SyncQueueItem[]): Promise<void> {
     }
     await awaitTx(tx);
   } catch {
-    const env = readFallbackEnvelope();
+    if (isStaleEpoch(epoch)) return;
+    const env = readFallbackEnvelope(epoch);
+    if (isStaleEpoch(epoch)) return;
     env.syncQueue = queue;
-    writeFallbackEnvelope(env);
+    writeFallbackEnvelope(env, epoch);
   }
 }
 
-export async function enqueueSyncItems(items: SyncQueueItem[]): Promise<SyncQueueItem[]> {
-  const existing = await loadSyncQueue();
-  const next = [...existing, ...items];
-  await saveSyncQueue(next);
-  return next;
+// ============================================================================
+// Public Serialized & Epoch-Protected Persistence API
+// ============================================================================
+
+export function loadFullLocalState(): Promise<LocalHydrationResult | null> {
+  const epoch = storageEpoch;
+  return runSerialized(
+    epoch,
+    () => loadFullLocalStateInternal(epoch),
+    () => null
+  );
 }
 
-export async function removeSyncItems(ids: string[]): Promise<SyncQueueItem[]> {
-  const removeSet = new Set(ids);
-  const existing = await loadSyncQueue();
-  const next = existing.filter((item) => !removeSet.has(item.id));
-  await saveSyncQueue(next);
-  return next;
+export function loadInitialScheduleState(
+  seedFactory: () => { snapshot: ScheduleDataSnapshot; preferences: UserPreferences },
+  options?: LoadInitialStateOptions
+): Promise<LocalHydrationResult> {
+  const epoch = storageEpoch;
+  const isCancelled = () => isStaleEpoch(epoch) || Boolean(options?.signal?.aborted);
+
+  return runSerialized(
+    epoch,
+    async () => {
+      if (isCancelled()) {
+        return createEmptyHydrationResult();
+      }
+
+      const existing = await loadFullLocalStateInternal(epoch);
+      if (isCancelled()) {
+        return existing ?? createEmptyHydrationResult();
+      }
+
+      const isEmpty =
+        !existing ||
+        (existing.snapshot.calendars.length === 0 &&
+          existing.snapshot.events.length === 0 &&
+          existing.snapshot.tasks.length === 0);
+
+      if (!existing || (!existing.seeded && isEmpty)) {
+        const seededData = seedFactory();
+        if (isCancelled()) {
+          return existing ?? createEmptyHydrationResult();
+        }
+        await saveSnapshotInternal(seededData.snapshot, { broadcast: false }, epoch);
+        if (isCancelled()) {
+          return existing ?? createEmptyHydrationResult();
+        }
+        await savePreferencesInternal(seededData.preferences, { broadcast: false }, epoch);
+        if (isCancelled()) {
+          return existing ?? createEmptyHydrationResult();
+        }
+        await setMetaFlagInternal('seeded_v1', true, epoch);
+        return {
+          snapshot: seededData.snapshot,
+          preferences: seededData.preferences,
+          syncQueue: [],
+          lastSyncedAt: null,
+          seeded: true,
+          backend: activeBackend
+        };
+      }
+
+      return existing;
+    },
+    () => createEmptyHydrationResult()
+  );
 }
 
-export async function setLastSyncedAt(iso: string | null): Promise<void> {
-  await setMetaFlag('last_synced_at', iso);
+export function saveSnapshot(
+  snapshot: ScheduleDataSnapshot,
+  options: { broadcast?: boolean } = { broadcast: true }
+): Promise<void> {
+  const epoch = storageEpoch;
+  return runSerialized(
+    epoch,
+    () => saveSnapshotInternal(snapshot, options, epoch),
+    () => undefined
+  );
+}
+
+export function savePreferences(
+  preferences: UserPreferences,
+  options: { broadcast?: boolean } = { broadcast: true }
+): Promise<void> {
+  const epoch = storageEpoch;
+  return runSerialized(
+    epoch,
+    () => savePreferencesInternal(preferences, options, epoch),
+    () => undefined
+  );
+}
+
+export function loadSyncQueue(): Promise<SyncQueueItem[]> {
+  const epoch = storageEpoch;
+  return runSerialized(
+    epoch,
+    () => loadSyncQueueInternal(epoch),
+    () => []
+  );
+}
+
+export function saveSyncQueue(queue: SyncQueueItem[]): Promise<void> {
+  const epoch = storageEpoch;
+  return runSerialized(
+    epoch,
+    () => saveSyncQueueInternal(queue, epoch),
+    () => undefined
+  );
+}
+
+export function enqueueSyncItems(items: SyncQueueItem[]): Promise<SyncQueueItem[]> {
+  const epoch = storageEpoch;
+  return runSerialized(
+    epoch,
+    async () => {
+      const existing = await loadSyncQueueInternal(epoch);
+      if (isStaleEpoch(epoch)) return [];
+      const next = [...existing, ...items];
+      await saveSyncQueueInternal(next, epoch);
+      return next;
+    },
+    () => []
+  );
+}
+
+export function removeSyncItems(ids: string[]): Promise<SyncQueueItem[]> {
+  const epoch = storageEpoch;
+  return runSerialized(
+    epoch,
+    async () => {
+      const removeSet = new Set(ids);
+      const existing = await loadSyncQueueInternal(epoch);
+      if (isStaleEpoch(epoch)) return [];
+      const next = existing.filter((item) => !removeSet.has(item.id));
+      await saveSyncQueueInternal(next, epoch);
+      return next;
+    },
+    () => []
+  );
+}
+
+export function setLastSyncedAt(iso: string | null): Promise<void> {
+  const epoch = storageEpoch;
+  return runSerialized(
+    epoch,
+    () => setMetaFlagInternal('last_synced_at', iso, epoch),
+    () => undefined
+  );
 }
 
 export async function getLastSyncedAt(): Promise<string | null> {
@@ -532,40 +845,38 @@ export async function getLastSyncedAt(): Promise<string | null> {
   return state?.lastSyncedAt ?? null;
 }
 
-export async function clearAllLocalData(): Promise<void> {
-  const db = await openDatabase();
-  if (db) {
-    try {
-      const tx = db.transaction(
-        ['calendars', 'events', 'tasks', 'comments', 'focusSessions', 'preferences', 'syncQueue', 'meta'],
-        'readwrite'
-      );
-      for (const name of [
-        'calendars',
-        'events',
-        'tasks',
-        'comments',
-        'focusSessions',
-        'preferences',
-        'syncQueue',
-        'meta'
-      ]) {
-        tx.objectStore(name).clear();
+export function clearAllLocalData(): Promise<void> {
+  const epoch = storageEpoch;
+  return runSerialized(
+    epoch,
+    async () => {
+      const outcome = await openDatabase(epoch);
+      if (outcome.status === 'stale' || isStaleEpoch(epoch)) return;
+      if (outcome.status === 'ready') {
+        try {
+          const tx = outcome.db.transaction([...ALL_IDB_STORES], 'readwrite');
+          for (const name of ALL_IDB_STORES) {
+            tx.objectStore(name).clear();
+          }
+          await awaitTx(tx);
+        } catch {
+          if (isStaleEpoch(epoch)) return;
+          // Fallback clear below
+        }
       }
-      await awaitTx(tx);
-    } catch {
-      // Fallback clear below
-    }
-  }
-  const ls = getSafeLocalStorage();
-  if (ls) {
-    try {
-      ls.removeItem(SCHEDULE_FALLBACK_STORAGE_KEY);
-    } catch {
-      // Ignore storage SecurityError
-    }
-  }
-  memoryStore.delete(SCHEDULE_FALLBACK_STORAGE_KEY);
+      if (isStaleEpoch(epoch)) return;
+      const ls = getSafeLocalStorage();
+      if (ls) {
+        try {
+          ls.removeItem(SCHEDULE_FALLBACK_STORAGE_KEY);
+        } catch {
+          // Ignore storage SecurityError
+        }
+      }
+      memoryStore.delete(SCHEDULE_FALLBACK_STORAGE_KEY);
+    },
+    () => undefined
+  );
 }
 
 export function subscribeLocalBroadcast(onRemoteTabUpdate: () => void): () => void {

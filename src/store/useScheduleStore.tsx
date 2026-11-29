@@ -599,6 +599,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
   const stateRef = useRef<ScheduleStoreState>(state);
   stateRef.current = state;
   const mutatedBeforeHydrateRef = useRef(false);
+  const prefsMutatedBeforeHydrateRef = useRef(false);
 
   // Isolated Toast, Theme Transition & Visual Theme states prevent full-tree re-renders on Light/Dark swaps
   const [toastState, setToastState] = useState<ToastState | null>(null);
@@ -657,11 +658,12 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const dispatch = useCallback((action: Action) => {
-    if (
-      !stateRef.current.hydrated &&
-      (action.type === 'COMMIT_SNAPSHOT' || action.type === 'REPLACE_SNAPSHOT_SILENT')
-    ) {
-      mutatedBeforeHydrateRef.current = true;
+    if (!stateRef.current.hydrated) {
+      if (action.type === 'COMMIT_SNAPSHOT' || action.type === 'REPLACE_SNAPSHOT_SILENT') {
+        mutatedBeforeHydrateRef.current = true;
+      } else if (action.type === 'SET_PREFERENCES') {
+        prefsMutatedBeforeHydrateRef.current = true;
+      }
     }
     stateRef.current = scheduleReducer(stateRef.current, action);
     rawDispatch(action);
@@ -1613,6 +1615,10 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
         ]);
       };
 
+      if (!stateRef.current.hydrated) {
+        prefsMutatedBeforeHydrateRef.current = true;
+      }
+
       if (hasNonVisualUpdates) {
         dispatch({ type: 'SET_PREFERENCES', preferences: nextPrefs });
       }
@@ -2136,16 +2142,21 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     void localStore
-      .loadInitialScheduleState(() =>
-        createSeedScheduleData(new Date(), stateRef.current.currentMember?.uid || 'local-guest')
+      .loadInitialScheduleState(
+        () =>
+          createSeedScheduleData(new Date(), stateRef.current.currentMember?.uid || 'local-guest'),
+        { signal: controller.signal }
       )
       .then((res) => {
-        if (cancelled) return;
+        if (cancelled || controller.signal.aborted) return;
         const effectiveSnapshot = mutatedBeforeHydrateRef.current
           ? stateRef.current.present
           : res.snapshot;
-        const hydratedPrefs = res.preferences || createDefaultPreferences();
+        const hydratedPrefs = prefsMutatedBeforeHydrateRef.current
+          ? getEffectivePreferences()
+          : res.preferences || createDefaultPreferences();
         dispatch({
           type: 'HYDRATE',
           snapshot: effectiveSnapshot,
@@ -2154,15 +2165,16 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
           lastSyncedAt: res.lastSyncedAt
         });
         // Preserve user's immediate pre-hydration theme toggle if they already interacted
-        if (transitionSeqRef.current === 0) {
+        if (transitionSeqRef.current === 0 && !prefsMutatedBeforeHydrateRef.current) {
           syncVisualThemeState(hydratedPrefs);
         }
       });
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [syncVisualThemeState]);
+  }, [getEffectivePreferences, syncVisualThemeState]);
 
   // Theme & Color Mode DOM Synchronization + Fallback Cross-Dissolve (when View Transitions API is unavailable)
   useEffect(() => {

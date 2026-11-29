@@ -4,9 +4,10 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { IDBFactory } from 'fake-indexeddb';
 import App, { extractAndCleanOAuthUrlError } from '../App';
 import MemberPortalModal from '../components/MemberPortalModal';
-import { createSeedScheduleData } from '../data/seedData';
+import { SEED_CAL_SHARED, createSeedScheduleData } from '../data/seedData';
 import * as localStore from '../services/localStore';
 import {
   addPasswordToCurrentMember,
@@ -381,6 +382,88 @@ describe('M1 Auth SSO v3.0, Local-First Persistence, Undo/Redo & Isolated SQL Ve
     // Restore globals
     if (lsDesc) Object.defineProperty(window, 'localStorage', lsDesc);
     Object.defineProperty(globalThis, 'indexedDB', { value: origIdb, configurable: true, writable: true });
+  });
+
+  it('prevents stale in-flight loadInitialScheduleState from clobbering a pre-seeded viewer snapshot after resetLocalStoreCacheForTests()', async () => {
+    // 1. Launch an un-awaited initial seed load against epoch #1 (simulating a fast-exiting prior test)
+    const staleHydrationPromise = localStore.loadInitialScheduleState(() =>
+      createSeedScheduleData(new Date(), 'local-guest')
+    );
+
+    // 2. Immediately rotate to a fresh IDBFactory + bump storageEpoch (simulating next test beforeEach)
+    const freshIdb = new IDBFactory();
+    Object.defineProperty(globalThis, 'indexedDB', { value: freshIdb, configurable: true, writable: true });
+    Object.defineProperty(window, 'indexedDB', { value: freshIdb, configurable: true, writable: true });
+    localStore.resetLocalStoreCacheForTests();
+
+    // 3. Seed a read-only viewer shared calendar in epoch #2 while epoch #1 promise is still settling
+    const viewerSeed = createSeedScheduleData(new Date(), 'local-guest');
+    viewerSeed.snapshot.calendars = viewerSeed.snapshot.calendars.map((cal) =>
+      cal.id === SEED_CAL_SHARED
+        ? {
+            ...cal,
+            ownerId: 'remote-owner-001',
+            members: [
+              {
+                calendarId: SEED_CAL_SHARED,
+                userId: 'remote-owner-001',
+                displayName: '團隊管理者',
+                role: 'owner',
+                joinedAt: cal.createdAt
+              },
+              {
+                calendarId: SEED_CAL_SHARED,
+                userId: 'local-guest',
+                displayName: '唯讀檢視者',
+                role: 'viewer',
+                joinedAt: cal.createdAt
+              }
+            ]
+          }
+        : cal
+    );
+
+    await localStore.saveSnapshot(viewerSeed.snapshot, { broadcast: false });
+    await localStore.savePreferences(viewerSeed.preferences, { broadcast: false });
+
+    // Wait for the stale promise from epoch #1 to finish settling
+    await staleHydrationPromise;
+
+    // 4. Epoch #2 DB must remain 100% intact with remote-owner-001 (never overwritten by stale local-guest seed)
+    const hydrated = await localStore.loadInitialScheduleState(() =>
+      createSeedScheduleData(new Date(), 'local-guest')
+    );
+    const sharedCal = hydrated.snapshot.calendars.find((c) => c.id === SEED_CAL_SHARED);
+    expect(sharedCal?.ownerId).toBe('remote-owner-001');
+    expect(sharedCal?.members?.find((m) => m.userId === 'local-guest')?.role).toBe('viewer');
+  });
+
+  it('serializes first-launch loadInitialScheduleState and concurrent user saveSnapshot/savePreferences without losing user edits on disk', async () => {
+    const base = createSeedScheduleData(new Date(), 'local-guest');
+    const userModifiedSnapshot = {
+      ...base.snapshot,
+      events: base.snapshot.events.map((evt, idx) =>
+        idx === 0 ? { ...evt, title: '使用者首幀立即修改的行程' } : evt
+      )
+    };
+    const userModifiedPrefs = {
+      ...base.preferences,
+      autoWrapTitles: false
+    };
+
+    // Start first-launch hydration on empty DB and immediately queue user edits concurrently
+    const initPromise = localStore.loadInitialScheduleState(() =>
+      createSeedScheduleData(new Date(), 'local-guest')
+    );
+    const saveSnapPromise = localStore.saveSnapshot(userModifiedSnapshot, { broadcast: false });
+    const savePrefsPromise = localStore.savePreferences(userModifiedPrefs, { broadcast: false });
+
+    await Promise.all([initPromise, saveSnapPromise, savePrefsPromise]);
+
+    // Reloading from disk must preserve both the user's edited event and edited preference
+    const persisted = await localStore.loadFullLocalState();
+    expect(persisted?.snapshot.events.some((e) => e.title === '使用者首幀立即修改的行程')).toBe(true);
+    expect(persisted?.preferences?.autoWrapTitles).toBe(false);
   });
 
   it('re-keys local data to UUIDs, omits releasedMinutes from DB payload, and degrades gracefully on 42P01/PGRST205', async () => {

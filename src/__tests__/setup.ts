@@ -152,4 +152,5 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetLocalStoreCacheForTests();
 });

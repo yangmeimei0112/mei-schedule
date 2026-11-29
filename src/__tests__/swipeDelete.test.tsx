@@ -38,9 +38,8 @@ function swipeElement(
 }
 
 describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover & Viewer Guard', () => {
-  const todayKey = formatLocalDate(new Date());
-
   it('AgendaListView: supports light swipe reveal, single-card exclusivity, vertical scroll protection, tap-to-close, and delete + Undo', async () => {
+    const todayKey = formatLocalDate(new Date());
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
 
@@ -91,6 +90,7 @@ describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover
   });
 
   it('AgendaListView: deep swipe past 65% arms and deletes single event on release with working Undo', async () => {
+    const todayKey = formatLocalDate(new Date());
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
 
@@ -119,13 +119,15 @@ describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover
   });
 
   it('Recurring event swipe-delete opens RecurringDeleteModal supporting cancel, single, this_and_following, and all scopes', async () => {
+    const now = new Date();
+    const todayKey = formatLocalDate(now);
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('view-tab-agenda'));
     await waitFor(() => expect(screen.getByTestId('agenda-list-view')).toBeInTheDocument());
 
-    const futureWorkoutKey = formatLocalDate(new Date(), 2);
+    const futureWorkoutKey = formatLocalDate(now, 2);
     const todayWorkoutTestId = `swipe-card-agenda-${SEED_EVT_WORKOUT}-${todayKey}`;
     const futureWorkoutTestId = `swipe-card-agenda-${SEED_EVT_WORKOUT}-${futureWorkoutKey}`;
 
@@ -181,6 +183,7 @@ describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover
   });
 
   it('TimelineView & MonthView: support swipe-to-delete and desktop hover delete while preserving TimelineView HTML5 drag', async () => {
+    const todayKey = formatLocalDate(new Date());
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
 
@@ -233,7 +236,9 @@ describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover
   });
 
   it('disables swipe-to-delete and hides desktop delete button for read-only shared calendar viewer role', async () => {
-    const { snapshot, preferences } = createSeedScheduleData(new Date(), 'local-guest');
+    const now = new Date();
+    const todayKey = formatLocalDate(now);
+    const { snapshot, preferences } = createSeedScheduleData(now, 'local-guest');
     snapshot.calendars = snapshot.calendars.map((cal) =>
       cal.id === SEED_CAL_SHARED
         ? {
@@ -265,10 +270,13 @@ describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover
     await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
 
     // TimelineView: viewer event cannot swipe-delete and has no delete pill or hover delete button
-    await waitFor(() => {
-      expect(screen.queryByTestId(`swipe-delete-btn-timeline-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
-      expect(screen.queryByTestId(`desktop-delete-timeline-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
-    });
+    await waitFor(
+      () => {
+        expect(screen.queryByTestId(`swipe-delete-btn-timeline-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
+        expect(screen.queryByTestId(`desktop-delete-timeline-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
+      },
+      { timeout: 4000 }
+    );
     const timelineSharedCard = screen.getByTestId(`swipe-card-timeline-${SEED_EVT_SHARED_REVIEW}-${todayKey}`);
 
     swipeElement(timelineSharedCard, { startX: 300, endX: 40 });
