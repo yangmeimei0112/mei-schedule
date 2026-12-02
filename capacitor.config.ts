@@ -6,7 +6,11 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    iosScheme: 'capacitor'
+    iosScheme: 'capacitor',
+    cleartext: false
+  },
+  android: {
+    allowMixedContent: false
   },
   plugins: {
     LocalNotifications: {

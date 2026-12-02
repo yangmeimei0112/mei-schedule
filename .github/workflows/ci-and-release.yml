@@ -54,6 +54,10 @@ jobs:
     needs: ci
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -67,16 +71,33 @@ jobs:
         run: npm run build && npm run build:electron
       - name: Package Windows NSIS .exe
         run: npx electron-builder --win --x64 --publish never
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem release\*.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          } | Set-Content -Encoding utf8 release\SHA256SUMS.txt
+      - name: Attest Windows build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: release/*.exe
       - uses: actions/upload-artifact@v6
         with:
           name: meischedule-windows-exe
-          path: release/*.exe
+          path: |
+            release/*.exe
+            release/SHA256SUMS.txt
 
   build-macos:
     name: Build macOS Disk Image (.dmg)
     needs: ci
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -90,16 +111,28 @@ jobs:
         run: npm run build && npm run build:electron
       - name: Package macOS .dmg
         run: npx electron-builder --mac --publish never
+      - name: Generate SHA-256 checksums
+        run: (cd release && shasum -a 256 *.dmg > SHA256SUMS.txt)
+      - name: Attest macOS build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: release/*.dmg
       - uses: actions/upload-artifact@v6
         with:
           name: meischedule-macos-dmg
-          path: release/*.dmg
+          path: |
+            release/*.dmg
+            release/SHA256SUMS.txt
 
   build-android:
     name: Build Android APK (Capacitor 6)
     needs: ci
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -119,13 +152,36 @@ jobs:
           npm run build
           npx cap add android
           npx cap sync android
+      - name: Enforce AndroidManifest security defaults (disable allowBackup & cleartext)
+        run: |
+          node -e "
+            const fs = require('fs');
+            const p = 'android/app/src/main/AndroidManifest.xml';
+            let xml = fs.readFileSync(p, 'utf8');
+            xml = xml.replace(/android:allowBackup=\"true\"/g, 'android:allowBackup=\"false\"');
+            if (!xml.includes('android:allowBackup=')) {
+              xml = xml.replace('<application', '<application android:allowBackup=\"false\"');
+            }
+            if (!xml.includes('android:usesCleartextTraffic=')) {
+              xml = xml.replace('<application', '<application android:usesCleartextTraffic=\"false\"');
+            }
+            fs.writeFileSync(p, xml);
+          "
       - name: Assemble Android Debug APK
         working-directory: android
         run: ./gradlew assembleDebug
+      - name: Generate SHA-256 checksums
+        run: (cd android/app/build/outputs/apk/debug && sha256sum *.apk > SHA256SUMS.txt)
+      - name: Attest Android build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: android/app/build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@v6
         with:
           name: meischedule-android-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/debug/SHA256SUMS.txt
 
   package-ios-project:
     name: Package iOS Xcode Project (Capacitor 6)
