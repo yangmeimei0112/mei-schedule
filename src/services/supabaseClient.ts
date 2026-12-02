@@ -5,6 +5,8 @@ import { createClient, type SupabaseClient, type SupabaseClientOptions } from '@
  * Project Ref: xtyuyuralrnwzsjvyslp (Region: ap-northeast-1)
  */
 export const DEFAULT_SUPABASE_URL = 'https://xtyuyuralrnwzsjvyslp.supabase.co';
+// Public client-side Supabase anon key (role=anon); all tables enforce FORCE ROW LEVEL SECURITY.
+// nosemgrep
 export const DEFAULT_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh0eXV5dXJhbHJud3pzanZ5c2xwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MTUxOTgsImV4cCI6MjExMDI5MTE5OH0.a_jvAqs6xH8wUf6-x9pn6uAtbfH6qTjdF3QK3vDQ6FY';
 

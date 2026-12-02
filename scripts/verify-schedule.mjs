@@ -56,6 +56,7 @@ test('1. 全站零系統 Emoji 鐵律靜態掃描 (src, electron, public, supaba
     path.join(ROOT, 'index.html'),
     path.join(ROOT, 'README.md'),
     path.join(ROOT, 'AGENTS.md'),
+    path.join(ROOT, 'SECURITY.md'),
     path.join(ROOT, 'capacitor.config.ts'),
     path.join(ROOT, 'electron-builder.yml'),
     path.join(ROOT, 'vercel.json')
@@ -112,7 +113,7 @@ test('2. 專屬日曆時間塊標誌 (Time Blocks)、母品牌標誌、Lucide st
   assert.ok(toastSrc.includes('bottom-36 sm:bottom-24'));
 });
 
-test('3. Supabase Cloud SSO v3.0 與 7 張 mei_schedule_* FORCE RLS 資料庫隔離驗證', () => {
+test('3. Supabase Cloud SSO v3.0 與全數 SQL 資料表 FORCE RLS 強制隔離驗證', () => {
   const supaSrc = fs.readFileSync(path.join(ROOT, 'src/services/supabaseClient.ts'), 'utf8');
   assert.ok(supaSrc.includes('xtyuyuralrnwzsjvyslp'));
   assert.ok(supaSrc.includes("flowType: 'pkce'"));
@@ -140,14 +141,39 @@ test('3. Supabase Cloud SSO v3.0 與 7 張 mei_schedule_* FORCE RLS 資料庫隔
       `SQL 缺少 ${table} FORCE RLS`
     );
   }
+
+  // Dynamic CI RLS Guard: EVERY CREATE TABLE across ALL supabase/*.sql MUST enforce ENABLE + FORCE RLS
+  const sqlDir = path.join(ROOT, 'supabase');
+  const sqlFiles = fs.readdirSync(sqlDir).filter((f) => f.endsWith('.sql'));
+  assert.ok(sqlFiles.includes('mei_schedule_security_hardening.sql'), '缺少資安強化 SQL 遷移腳本');
+  const combinedSql = sqlFiles.map((f) => fs.readFileSync(path.join(sqlDir, f), 'utf8')).join('\n');
+  const createdTables = new Set();
+  for (const m of combinedSql.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(public\.[a-zA-Z0-9_]+)/gi)) {
+    createdTables.add(m[1]);
+  }
+  assert.ok(createdTables.size >= 9, `預期至少驗證 9 張資料表（含資安強化表），實際：${createdTables.size}`);
+  for (const tbl of createdTables) {
+    assert.ok(
+      combinedSql.includes(`ALTER TABLE ${tbl} ENABLE ROW LEVEL SECURITY`),
+      `SQL 資料表 ${tbl} 缺少 ENABLE ROW LEVEL SECURITY`
+    );
+    assert.ok(
+      combinedSql.includes(`ALTER TABLE ${tbl} FORCE ROW LEVEL SECURITY`),
+      `SQL 資料表 ${tbl} 缺少 FORCE ROW LEVEL SECURITY`
+    );
+  }
 });
 
-test('4. 跨五端原生封裝設定、Electron 安全隔離與 PWA／Vercel／CI 管線完整性驗證', () => {
-  // Electron source security + compiled JS check
+test('4. 跨五端原生封裝設定、Electron 導覽隔離與 PWA／嚴格 CSP／DevSecOps 管線驗證', () => {
+  // Electron source security + navigation hardening + compiled JS check
   const electronMain = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
   assert.ok(electronMain.includes('contextIsolation: true'));
   assert.ok(electronMain.includes('nodeIntegration: false'));
   assert.ok(electronMain.includes('sandbox: true'));
+  assert.ok(electronMain.includes('hardenWebContents'));
+  assert.ok(electronMain.includes('setWindowOpenHandler'));
+  assert.ok(electronMain.includes("will-navigate"));
+  assert.ok(electronMain.includes("will-attach-webview"));
   assert.ok(electronMain.includes('#/tray'));
   assert.ok(electronMain.includes('CommandOrControl+Shift+Space'));
 
@@ -172,7 +198,7 @@ test('4. 跨五端原生封裝設定、Electron 安全隔離與 PWA／Vercel／C
   assert.ok(ebCfg.includes('target: dmg'));
   assert.ok(ebCfg.includes('target: nsis'));
 
-  // PWA manifest & Service Worker (canvas theme_color prevents bright-blue Android WebAPK bottom nav bar)
+  // PWA manifest, external boot.js & Service Worker
   const manifest = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'public/manifest.webmanifest'), 'utf8')
   );
@@ -180,26 +206,42 @@ test('4. 跨五端原生封裝設定、Electron 安全隔離與 PWA／Vercel／C
   assert.equal(manifest.theme_color, '#F4F9FF');
   assert.notEqual(manifest.theme_color, '#38BDF8');
   assert.ok(fs.existsSync(path.join(ROOT, 'public/sw.js')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'public/boot.js')), '必須存在外部主題啟動腳本 public/boot.js');
   const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.ok(htmlSrc.includes('id="mei-theme-color-meta"'));
+  assert.ok(htmlSrc.includes('<script src="/boot.js"></script>'), 'index.html 應載入外部 /boot.js');
+  assert.equal(/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?\S[\s\S]*?<\/script>/i.test(htmlSrc), false, 'index.html 不可包含行內執行腳本');
   assert.equal(htmlSrc.includes('content="#38BDF8"'), false);
 
-  // Vercel security headers
+  // Strict Vercel security headers & CSP
   const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
   const hdrs = Object.fromEntries(vercelCfg.headers[0].headers.map((h) => [h.key, h.value]));
   assert.equal(hdrs['X-Frame-Options'], 'SAMEORIGIN');
   assert.equal(hdrs['X-Content-Type-Options'], 'nosniff');
   assert.ok(hdrs['Strict-Transport-Security'].includes('max-age=63072000'));
-  assert.ok(hdrs['Content-Security-Policy'].includes("default-src 'self'"));
+  assert.equal(hdrs['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
+  const csp = hdrs['Content-Security-Policy'];
+  assert.ok(csp.includes("default-src 'self'"));
+  assert.ok(csp.includes("script-src 'self';"), 'CSP script-src 必須嚴格限定 self 且禁止 unsafe-inline');
+  assert.ok(csp.includes("object-src 'none'"));
+  assert.ok(csp.includes("base-uri 'self'"));
+  assert.ok(csp.includes('https://xtyuyuralrnwzsjvyslp.supabase.co'));
+  assert.equal(csp.includes('*.supabase.co'), false, 'CSP connect-src 不可使用萬用字元 *.supabase.co');
 
-  // GitHub Actions 5-platform jobs
+  // GitHub Actions 5-platform jobs & DevSecOps security workflow
   const ciYml = fs.readFileSync(
     path.join(ROOT, '.github/workflows/ci-and-release.yml'),
     'utf8'
   );
+  assert.ok(ciYml.includes('permissions:'), 'ci-and-release.yml 必須宣告最小權限 permissions:');
   for (const job of ['ci:', 'build-windows:', 'build-macos:', 'build-android:', 'package-ios-project:']) {
     assert.ok(ciYml.includes(job), `CI workflow 缺少工作項目：${job}`);
   }
+
+  assert.ok(fs.existsSync(path.join(ROOT, '.github/workflows/security.yml')), '缺少 DevSecOps security.yml');
+  assert.ok(fs.existsSync(path.join(ROOT, '.github/dependabot.yml')), '缺少 dependabot.yml');
+  assert.ok(fs.existsSync(path.join(ROOT, '.gitleaks.toml')), '缺少 .gitleaks.toml');
+  assert.ok(fs.existsSync(path.join(ROOT, 'SECURITY.md')), '缺少 SECURITY.md');
 });
 
 test('5. 檔案索引完整與根目錄零雜物檢核', () => {

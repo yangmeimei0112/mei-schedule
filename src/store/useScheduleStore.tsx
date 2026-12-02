@@ -57,10 +57,12 @@ import {
   eventToRow,
   flushSyncQueue,
   focusSessionToRow,
+  generateSecureInviteCode,
   generateUuidV4,
   joinSharedCalendarRemote,
   mergeLocalAndCloudOnSignIn,
   preferencesToRow,
+  rotateSharedInviteCodeRemote,
   subscribeScheduleRealtime,
   taskToRow
 } from '../services/scheduleSyncService';
@@ -114,16 +116,6 @@ export interface ScheduleStoreState {
   focusTargetEventId: string | null;
   focusTargetTaskId: string | null;
   toast: ToastState | null;
-}
-
-const INVITE_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-function generateInviteCode(length = 6): string {
-  let code = '';
-  for (let i = 0; i < length; i++) {
-    code += INVITE_CODE_CHARS[Math.floor(Math.random() * INVITE_CODE_CHARS.length)];
-  }
-  return code;
 }
 
 function resolveSystemColorMode(): 'light' | 'dark' {
@@ -519,6 +511,10 @@ export interface ScheduleStoreContextValue {
   toggleCalendarVisibility: (calendarId: string) => void;
   setActiveCalendarSet: (setId: CalendarSetId) => void;
   joinSharedCalendar: (inviteCode: string) => Promise<{ success: boolean; calendar?: Calendar; error?: string }>;
+  rotateCalendarInviteCode: (
+    calendarId: string,
+    validDays?: number
+  ) => Promise<{ success: boolean; inviteCode?: string; error?: string }>;
   updateCalendarMemberRole: (calendarId: string, userId: string, role: CalendarRole) => void;
   removeCalendarMember: (calendarId: string, userId: string) => boolean;
   getCurrentUserRoleForCalendar: (calendarId: string) => CalendarRole;
@@ -1451,7 +1447,8 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
         icon: input.icon || (isShared ? 'users' : 'calendar'),
         calendarSet: input.calendarSet || (isShared ? 'shared' : 'personal'),
         isShared,
-        inviteCode: isShared ? input.inviteCode || generateInviteCode(6) : null,
+        inviteCode: isShared ? input.inviteCode || generateSecureInviteCode(8) : null,
+        inviteExpiresAt: isShared ? input.inviteExpiresAt || new Date(Date.now() + 7 * 86_400_000).toISOString() : null,
         visible: true,
         members: input.members
           ? input.members.map((m) => ({ ...m, calendarId: m.calendarId || id }))
@@ -1835,6 +1832,55 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       return { success: false, error: notFoundMsg };
     },
     [commitUndoable, showToast]
+  );
+
+  const rotateCalendarInviteCode = useCallback(
+    async (
+      calendarId: string,
+      validDays = 7
+    ): Promise<{ success: boolean; inviteCode?: string; error?: string }> => {
+      const target = stateRef.current.present.calendars.find((c) => c.id === calendarId);
+      if (!target || !target.isShared) {
+        return { success: false, error: '找不到指定的共享日曆' };
+      }
+      if (getCurrentUserRoleForCalendar(calendarId) !== 'owner') {
+        const msg = '僅共享日曆擁有者可輪替邀請碼';
+        showToast(msg, { icon: 'lock' });
+        return { success: false, error: msg };
+      }
+
+      const member = stateRef.current.currentMember;
+      if (member && isValidUuid(member.uid)) {
+        const remote = await rotateSharedInviteCodeRemote(calendarId, validDays);
+        if (remote.mode === 'cloud') {
+          if (remote.error || !remote.inviteCode) {
+            const errMsg = remote.error || '輪替邀請碼失敗，請稍後再試。';
+            showToast(errMsg, { icon: 'circle-alert' });
+            return { success: false, error: errMsg };
+          }
+          updateCalendar(calendarId, {
+            inviteCode: remote.inviteCode,
+            inviteExpiresAt: remote.inviteExpiresAt
+          });
+          showToast(`已更新 8 碼共享邀請碼：${remote.inviteCode}（${validDays} 天有效）`, {
+            icon: 'refresh-cw'
+          });
+          return { success: true, inviteCode: remote.inviteCode };
+        }
+      }
+
+      const nextCode = generateSecureInviteCode(8);
+      const nextExpiresAt = new Date(Date.now() + Math.max(1, Math.min(30, validDays)) * 86_400_000).toISOString();
+      updateCalendar(calendarId, {
+        inviteCode: nextCode,
+        inviteExpiresAt: nextExpiresAt
+      });
+      showToast(`已更新 8 碼共享邀請碼：${nextCode}（${validDays} 天有效）`, {
+        icon: 'refresh-cw'
+      });
+      return { success: true, inviteCode: nextCode };
+    },
+    [getCurrentUserRoleForCalendar, showToast, updateCalendar]
   );
 
   const updateCalendarMemberRole = useCallback(
@@ -2443,6 +2489,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       toggleCalendarVisibility,
       setActiveCalendarSet,
       joinSharedCalendar,
+      rotateCalendarInviteCode,
       updateCalendarMemberRole,
       removeCalendarMember,
       getCurrentUserRoleForCalendar,
@@ -2489,6 +2536,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       toggleCalendarVisibility,
       setActiveCalendarSet,
       joinSharedCalendar,
+      rotateCalendarInviteCode,
       updateCalendarMemberRole,
       removeCalendarMember,
       getCurrentUserRoleForCalendar,

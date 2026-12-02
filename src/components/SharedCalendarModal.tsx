@@ -13,6 +13,7 @@ export default function SharedCalendarModal() {
     calendars,
     createCalendar,
     joinSharedCalendar,
+    rotateCalendarInviteCode,
     updateCalendarMemberRole,
     removeCalendarMember,
     getCurrentUserRoleForCalendar,
@@ -25,6 +26,7 @@ export default function SharedCalendarModal() {
   const [inviteInput, setInviteInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
+  const [rotatingCalId, setRotatingCalId] = useState<string | null>(null);
   const [copiedCalId, setCopiedCalId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const backdropGuard = useBackdropDismissGuard(closeModal);
@@ -72,10 +74,19 @@ export default function SharedCalendarModal() {
         setInviteInput('');
         setJoinError(null);
       } else {
-        setJoinError(res.error || `邀請碼「${clean}」不存在，請確認邀請碼是否正確。`);
+        setJoinError(res.error || `邀請碼「${clean}」不存在或已過期，請確認邀請碼是否正確。`);
       }
     } finally {
       setJoining(false);
+    }
+  };
+
+  const handleRotateCode = async (calId: string) => {
+    setRotatingCalId(calId);
+    try {
+      await rotateCalendarInviteCode(calId, 7);
+    } finally {
+      setRotatingCalId(null);
     }
   };
 
@@ -128,13 +139,13 @@ export default function SharedCalendarModal() {
           </button>
         </div>
 
-        {/* Join via 6-Char Invite Code */}
+        {/* Join via 6-12 Char Invite Code */}
         <form
           onSubmit={handleJoin}
           className="p-4 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] space-y-2.5"
         >
           <label className="block text-xs font-extrabold text-[var(--text-main)]">
-            透過 6 碼邀請碼加入共享日曆
+            透過邀請碼加入共享日曆（支援 6–8 碼）
           </label>
           <div className="flex flex-col min-[420px]:flex-row items-stretch min-[420px]:items-center gap-2">
             <input
@@ -145,8 +156,8 @@ export default function SharedCalendarModal() {
                 setInviteInput(e.target.value.toUpperCase());
                 if (joinError) setJoinError(null);
               }}
-              maxLength={6}
-              placeholder="輸入 6 碼邀請碼，例如 MEI248"
+              maxLength={12}
+              placeholder="輸入 6–8 碼邀請碼，例如 MEI248"
               className="flex-1 min-w-0 w-full px-3 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider bg-[var(--surface-glass)] border border-[var(--border-subtle)] text-[var(--text-main)]"
             />
             <button
@@ -163,6 +174,10 @@ export default function SharedCalendarModal() {
               <span>{joining ? '加入中...' : '加入日曆'}</span>
             </button>
           </div>
+          <p className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
+            <LucideIcon name="shield-check" size={12} className="theme-accent-text shrink-0" />
+            <span>新成員預設以「僅檢視 (Viewer)」加入以保障排程安全，擁有者可隨時調整權限。</span>
+          </p>
           {joinError && (
             <div
               role="alert"
@@ -204,14 +219,34 @@ export default function SharedCalendarModal() {
                     </div>
                   </div>
                   {cal.inviteCode && (
-                    <CopyMorphButton
-                      copied={copiedCalId === cal.id}
-                      idleLabel={`邀請碼：${cal.inviteCode}`}
-                      copiedLabel="已複製邀請碼"
-                      data-testid={`copy-invite-code-${cal.id}`}
-                      onClick={() => void handleCopyCode(cal.id, cal.inviteCode!)}
-                      className="btn-sky-secondary px-3 py-1.5 rounded-xl text-xs font-mono font-bold"
-                    />
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <CopyMorphButton
+                        copied={copiedCalId === cal.id}
+                        idleLabel={`邀請碼：${cal.inviteCode}`}
+                        copiedLabel="已複製邀請碼"
+                        data-testid={`copy-invite-code-${cal.id}`}
+                        onClick={() => void handleCopyCode(cal.id, cal.inviteCode!)}
+                        className="btn-sky-secondary px-3 py-1.5 rounded-xl text-xs font-mono font-bold"
+                      />
+                      {canManageMembers && (
+                        <button
+                          type="button"
+                          data-testid={`rotate-invite-code-${cal.id}`}
+                          disabled={rotatingCalId === cal.id}
+                          onClick={() => void handleRotateCode(cal.id)}
+                          title="重新產生 8 碼安全邀請碼（7 天有效，舊碼立即失效）"
+                          aria-label={`輪替「${cal.name}」的共享邀請碼`}
+                          className="btn-sky-secondary px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                        >
+                          <LucideIcon
+                            name="refresh-cw"
+                            size={12}
+                            className={rotatingCalId === cal.id ? 'animate-spin' : ''}
+                          />
+                          <span>輪替</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 

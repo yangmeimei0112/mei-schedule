@@ -6,7 +6,9 @@ import {
   Menu,
   nativeImage,
   Notification,
-  Tray
+  shell,
+  Tray,
+  type WebContents
 } from 'electron';
 import path from 'node:path';
 
@@ -15,6 +17,70 @@ let trayWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
+
+const ALLOWED_ORIGINS = new Set<string>([
+  'https://mei-schedule.vercel.app',
+  'https://mei-creative-studio.vercel.app'
+]);
+
+function getDevOrigin(): string | null {
+  if (!process.env.VITE_DEV_SERVER_URL) return null;
+  try {
+    return new URL(process.env.VITE_DEV_SERVER_URL).origin;
+  } catch {
+    return null;
+  }
+}
+
+const DEV_ORIGIN = getDevOrigin();
+
+function isAllowedInApp(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol === 'file:') return true;
+    return ALLOWED_ORIGINS.has(url.origin) || (DEV_ORIGIN !== null && url.origin === DEV_ORIGIN);
+  } catch {
+    return false;
+  }
+}
+
+function openExternalSafely(rawUrl: string): void {
+  try {
+    const url = new URL(rawUrl);
+    // Only allow https: and mailto: external launches; block file:, smb:, javascript:, data:
+    if (url.protocol === 'https:' || url.protocol === 'mailto:') {
+      void shell.openExternal(url.toString());
+    }
+  } catch {
+    // Ignore malformed external URLs
+  }
+}
+
+export function hardenWebContents(contents: WebContents): void {
+  contents.setWindowOpenHandler(({ url }) => {
+    openExternalSafely(url);
+    return { action: 'deny' };
+  });
+
+  contents.on('will-navigate', (event, url) => {
+    if (!isAllowedInApp(url)) {
+      event.preventDefault();
+      openExternalSafely(url);
+    }
+  });
+
+  contents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+
+  contents.session.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(permission === 'notifications');
+  });
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  hardenWebContents(contents);
+});
 
 function getAppUrl(hashRoute = ''): string {
   if (isDev && process.env.VITE_DEV_SERVER_URL) {

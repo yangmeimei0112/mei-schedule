@@ -212,6 +212,7 @@ export function rowToCalendar(row: Record<string, unknown>, members?: CalendarMe
     calendarSet: (row.calendar_set as Exclude<CalendarSetId, 'all'>) || 'personal',
     isShared: Boolean(row.is_shared),
     inviteCode: row.invite_code ? String(row.invite_code) : null,
+    inviteExpiresAt: row.invite_expires_at ? String(row.invite_expires_at) : null,
     visible: true,
     members: members || [],
     createdAt: String(row.created_at || new Date().toISOString()),
@@ -234,7 +235,7 @@ export function rowToCalendarMember(row: Record<string, unknown>): CalendarMembe
     calendarId: String(row.calendar_id),
     userId: String(row.user_id),
     displayName: String(row.display_name || '成員'),
-    role: (row.role as CalendarRole) || 'editor',
+    role: (row.role as CalendarRole) || 'viewer',
     joinedAt: String(row.joined_at || new Date().toISOString())
   };
 }
@@ -821,6 +822,86 @@ export async function mergeLocalAndCloudOnSignIn(
   }
 }
 
+const INVITE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/**
+ * Cryptographically secure invite code generator (Web Crypto CSPRNG, zero modulo bias since 256 % 32 === 0).
+ */
+export function generateSecureInviteCode(length = 8): string {
+  const safeLen = Math.max(6, Math.min(12, Math.floor(length)));
+  const bytes = new Uint8Array(safeLen);
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    throw new Error('Secure Web Crypto API unavailable for invite code generation');
+  }
+  let code = '';
+  for (let i = 0; i < safeLen; i++) {
+    code += INVITE_CODE_ALPHABET[bytes[i] % INVITE_CODE_ALPHABET.length];
+  }
+  return code;
+}
+
+export interface RotateInviteCodeRemoteResult {
+  mode: 'cloud' | 'local-fallback';
+  inviteCode: string | null;
+  inviteExpiresAt: string | null;
+  error: string | null;
+}
+
+export async function rotateSharedInviteCodeRemote(
+  calendarId: string,
+  validDays = 7,
+  customClient: SupabaseClient | null = supabase
+): Promise<RotateInviteCodeRemoteResult> {
+  if (!isValidUuid(calendarId)) {
+    return { mode: 'local-fallback', inviteCode: null, inviteExpiresAt: null, error: null };
+  }
+  if (!customClient || typeof customClient.rpc !== 'function') {
+    return { mode: 'local-fallback', inviteCode: null, inviteExpiresAt: null, error: null };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { mode: 'local-fallback', inviteCode: null, inviteExpiresAt: null, error: null };
+  }
+
+  const clampedDays = Math.max(1, Math.min(30, Math.floor(validDays)));
+  try {
+    const { data, error } = await customClient.rpc('mei_schedule_rotate_invite_code', {
+      p_calendar_id: calendarId,
+      p_valid_days: clampedDays
+    });
+    if (error) {
+      if (isTableNotFoundError(error) || isNetworkOrOfflineError(error)) {
+        return { mode: 'local-fallback', inviteCode: null, inviteExpiresAt: null, error: null };
+      }
+      const rawMsg = String(error.message || '');
+      const friendly = /only the calendar owner/i.test(rawMsg)
+        ? '僅日曆擁有者可輪替共享邀請碼。'
+        : /authentication required/i.test(rawMsg)
+          ? '請先登入咩創意雲端會員帳號後再輪替邀請碼。'
+          : rawMsg || '輪替邀請碼失敗，請稍後再試。';
+      return { mode: 'cloud', inviteCode: null, inviteExpiresAt: null, error: friendly };
+    }
+
+    const rotated = typeof data === 'string' && data.trim().length >= 6 ? data.trim().toUpperCase() : null;
+    if (!rotated) {
+      return { mode: 'cloud', inviteCode: null, inviteExpiresAt: null, error: '伺服器未回傳有效邀請碼' };
+    }
+    const expiresAt = new Date(Date.now() + clampedDays * 86_400_000).toISOString();
+    return { mode: 'cloud', inviteCode: rotated, inviteExpiresAt: expiresAt, error: null };
+  } catch (err) {
+    if (isTableNotFoundError(err) || isNetworkOrOfflineError(err)) {
+      return { mode: 'local-fallback', inviteCode: null, inviteExpiresAt: null, error: null };
+    }
+    return {
+      mode: 'cloud',
+      inviteCode: null,
+      inviteExpiresAt: null,
+      error: err instanceof Error ? err.message : '輪替邀請碼失敗'
+    };
+  }
+}
+
 export async function joinSharedCalendarRemote(
   inviteCode: string,
   displayName: string,
@@ -848,11 +929,15 @@ export async function joinSharedCalendarRemote(
         return { mode: 'local-fallback', calendar: null, events: [], error: null };
       }
       const rawMsg = String(error.message || '');
-      const friendlyError = /invalid or expired invite code/i.test(rawMsg)
-        ? `邀請碼「${cleanCode}」不存在或已失效，請確認後再試。`
-        : /authentication required/i.test(rawMsg)
-          ? '請先登入咩創意雲端會員帳號後再透過邀請碼加入。'
-          : rawMsg || `邀請碼「${cleanCode}」不存在或已失效。`;
+      const errCode = String((error as { code?: string }).code || '');
+      const isRateLimited = errCode === 'P0429' || /too many attempts/i.test(rawMsg);
+      const friendlyError = isRateLimited
+        ? '邀請碼嘗試次數過多，為保護共享日曆安全已暫時鎖定，請 15 分鐘後再試。'
+        : /invalid or expired invite code/i.test(rawMsg)
+          ? `邀請碼「${cleanCode}」不存在或已過期，請確認後再試。`
+          : /authentication required/i.test(rawMsg)
+            ? '請先登入咩創意雲端會員帳號後再透過邀請碼加入。'
+            : rawMsg || `邀請碼「${cleanCode}」不存在或已過期。`;
       return {
         mode: 'cloud',
         calendar: null,
@@ -866,7 +951,7 @@ export async function joinSharedCalendarRemote(
         mode: 'cloud',
         calendar: null,
         events: [],
-        error: `邀請碼「${cleanCode}」不存在，請確認邀請碼是否正確。`
+        error: `邀請碼「${cleanCode}」不存在或已過期，請確認邀請碼是否正確。`
       };
     }
 

@@ -48,8 +48,9 @@ export interface Calendar {
   icon: string;               // Lucide kebab-case name (e.g. 'calendar', 'briefcase', 'users')
   calendarSet: Exclude<CalendarSetId, 'all'>; // 'personal' | 'work' | 'study' | 'shared'
   isShared: boolean;
-  inviteCode?: string | null; // 6-char uppercase alphanumeric [A-Z2-9] when isShared=true
-  visible?: boolean;          // Local UI toggle state (default true)
+  inviteCode?: string | null;       // 6-12 char uppercase alphanumeric [A-Z2-9] when isShared=true
+  inviteExpiresAt?: string | null;  // ISO 8601 TIMESTAMPTZ expiration when rotated via server RPC
+  visible?: boolean;                // Local UI toggle state (default true)
   members?: CalendarMember[];
   createdAt: string;
   updatedAt: string;

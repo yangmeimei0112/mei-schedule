@@ -9,11 +9,17 @@
 ```text
 mei-schedule/
 ├── .env.example                           # Supabase 雲端連線範本（不含機密金鑰）
+├── .gitleaks.toml                         # Gitleaks 機密掃描規則（延伸預設規則，僅白名單公開 Supabase anon key）
 ├── .gitignore                             # Git 忽略規則（排除 node_modules、dist、.agents、原生編譯產物）
-├── .github/workflows/ci-and-release.yml   # 五端自動化 CI 驗證與 Win/Mac/Android/iOS 打包發布管線
+├── .github/
+│   ├── dependabot.yml                     # npm 與 GitHub Actions 每週自動安全更新設定
+│   └── workflows/
+│       ├── ci-and-release.yml             # 五端自動化 CI 驗證與 Win/Mac/Android/iOS 打包發布管線（最小權限）
+│       └── security.yml                   # DevSecOps 資安卡控（Gitleaks / npm audit / RLS Guard / CodeQL / Semgrep / ZAP）
 ├── AGENTS.md                              # 工作區最高工程規範（承襲咩創意工作室六大鐵律）
 ├── README.md                              # 專案總覽與快速啟動指南
-├── index.html                             # 入口 HTML（掛載 PWA Manifest、字體與 mei-dock.js）
+├── SECURITY.md                            # 資安弱點通報政策與核心防禦架構摘要
+├── index.html                             # 入口 HTML（掛載外部 /boot.js、PWA Manifest、字體與 mei-dock.js）
 ├── package.json                           # 依賴宣告與建置／測試／Electron 檢核腳本
 ├── package-lock.json                      # 鎖定依賴樹
 ├── tsconfig.json                          # 前端嚴格 TypeScript 設定
@@ -21,18 +27,20 @@ mei-schedule/
 ├── vite.config.ts                         # Vite 6 + Vitest 3 設定
 ├── tailwind.config.ts                     # Tailwind CSS 主題色票與字體設定
 ├── postcss.config.js                      # PostCSS 管線設定
-├── vercel.json                            # Vercel 邊緣安全標頭 (CSP / HSTS) 與 SPA 重寫
+├── vercel.json                            # Vercel 嚴格安全標頭（無 unsafe-inline CSP / HSTS / COOP）與 SPA 重寫
 ├── capacitor.config.ts                    # Capacitor 6 (iOS / Android) 原生封裝配置
 ├── electron-builder.yml                   # macOS (.dmg) 與 Windows (.exe) 桌面封裝配置
 ├── docs/
 │   ├── FILE_TAXONOMY_AND_INDEX.md         # 全站檔案分類標準與 AI 代理檢索索引（本文件）
 │   └── CROSS_PLATFORM_DEPLOY_GUIDE.md     # 五端部署、簽章打包與 Supabase 資料庫遷移手冊
 ├── supabase/
-│   └── mei_schedule_migrations.sql        # 7 張獨立 mei_schedule_* 資料表、FORCE RLS 與 Realtime 遷移腳本
+│   ├── mei_schedule_migrations.sql        # 7 張獨立 mei_schedule_* 資料表、FORCE RLS 與 Realtime 遷移腳本
+│   └── mei_schedule_security_hardening.sql # 邀請碼速率限制/期限/CSPRNG 輪替/viewer 預設、稽核表與每小時告警檢視
 ├── electron/
-│   ├── main.ts                            # 主視窗、系統匣／選單列迷你視窗 (#/tray)、全域快捷鍵與原生通知
+│   ├── main.ts                            # 主視窗、系統匣 (#/tray)、hardenWebContents 導覽/新窗/權限防護與原生通知
 │   └── preload.ts                         # 安全隔離 contextBridge API (window.MeiDesktop)
 ├── public/
+│   ├── boot.js                            # 外部化無閃爍主題啟動腳本（配合嚴格 script-src 'self' CSP）
 │   ├── favicon.svg                        # 咩時光專屬品牌向量圖示 (Time Blocks 日曆時間塊)
 │   ├── pwa-maskable.svg                   # PWA 自適應遮罩向量圖示
 │   ├── pwa-192.png                        # Android WebAPK / iOS 192x192 標準光柵圖示
@@ -43,7 +51,7 @@ mei-schedule/
 │   ├── robots.txt                         # 爬蟲存取政策
 │   └── sdk/mei-dock.js                    # 咩創意工作室返回大廳膠囊與跨專案 SSO SDK
 ├── scripts/
-│   └── verify-schedule.mjs                # 靜態規範、Zero Emoji、資安與五端設定自動檢驗腳本
+│   └── verify-schedule.mjs                # 靜態規範、Zero Emoji、全表 FORCE RLS、嚴格 CSP 與五端設定自動檢驗腳本
 └── src/
     ├── main.tsx                           # React 入口與生產環境 PWA Service Worker 註冊
     ├── App.tsx                            # 全站協調器、全域鍵盤快捷鍵、#/tray 路由與 Toast 控制
@@ -73,6 +81,7 @@ mei-schedule/
 | **UI Moments 14 項純 GPU 微互動與動效節奏** | `src/utils/uiMomentsMotion.ts`<br>`src/components/UiMomentsPrimitives.tsx`<br>`src/styles/index.css` | `src/__tests__/uiMoments.test.tsx` |
 | **專注番茄鐘、線上輕音樂與環境音搜尋、統計與共享成員管理** | `src/services/onlineMusicService.ts`<br>`src/services/focusAudioEngine.ts`<br>`src/store/FocusSessionContext.tsx`<br>`src/components/FocusTimerModal.tsx`<br>`src/components/FocusMiniPill.tsx`<br>`src/components/AnalyticsDashboard.tsx`<br>`src/components/SharedCalendarModal.tsx`<br>`src/components/EventDetailDrawer.tsx` | `src/__tests__/onlineMusicService.test.ts`<br>`src/__tests__/focusAudioEngine.test.ts`<br>`src/__tests__/sharedAndFocus.test.tsx` |
 | **三套設計風格、亮深雙模式、轉場動畫、Toast 與 `dvh`** | `src/styles/index.css`<br>`src/components/AppearanceSettingsModal.tsx`<br>`src/components/StudioToast.tsx`<br>`src/components/BrandMark.tsx`<br>`src/components/AppPreloaderOverlay.tsx`<br>`src/services/preloadEngine.ts` | `src/__tests__/themeAndResponsive.test.tsx`<br>`scripts/verify-schedule.mjs` |
+| **資安防護（嚴格 CSP、CSPRNG 邀請碼輪替與速率限制、FORCE RLS、Electron 隔離與 DevSecOps）** | `vercel.json`<br>`public/boot.js`<br>`supabase/mei_schedule_security_hardening.sql`<br>`electron/main.ts`<br>`.github/workflows/security.yml`<br>`.github/dependabot.yml`<br>`.gitleaks.toml`<br>`SECURITY.md` | `src/__tests__/securityHardening.test.tsx`<br>`scripts/verify-schedule.mjs` |
 | **Supabase Cloud SSO v3.0、離線儲存與同步** | `src/services/supabaseClient.ts`<br>`src/services/memberAuthService.ts`<br>`src/services/localStore.ts`<br>`src/services/scheduleSyncService.ts`<br>`supabase/mei_schedule_migrations.sql` | `src/__tests__/authAndCrossPlatform.test.tsx` |
 | **Electron 桌面端、Capacitor 行動端與 CI/CD** | `electron/main.ts`<br>`electron/preload.ts`<br>`src/services/notificationBridge.ts`<br>`capacitor.config.ts`<br>`electron-builder.yml`<br>`.github/workflows/ci-and-release.yml` | `scripts/verify-schedule.mjs`<br>`npm run build:electron:check` |
 
