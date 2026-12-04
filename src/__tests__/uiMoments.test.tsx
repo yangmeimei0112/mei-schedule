@@ -15,9 +15,40 @@ import {
   PaperPlaneSendButton,
   StrokeCheckIndicator
 } from '../components/UiMomentsPrimitives';
+import { createCleanInitialScheduleState } from '../data/seedData';
 import { focusAudioEngine } from '../services/focusAudioEngine';
+import * as localStore from '../services/localStore';
+import { saveCurrentMember, type MemberProfile } from '../services/memberAuthService';
 import { clearOnlineMusicCacheForTests } from '../services/onlineMusicService';
+import { supabase } from '../services/supabaseClient';
 import { getThemeMotionConfig, springValue, useBackdropDismissGuard } from '../utils/uiMomentsMotion';
+
+function makeMemberProfile(partial: {
+  uid: string;
+  displayName: string;
+  email: string;
+  authProvider?: string;
+}): MemberProfile {
+  const provider = partial.authProvider || 'email';
+  return {
+    schemaVersion: '2.0.0',
+    unionId: `union-${partial.uid}`,
+    uid: partial.uid,
+    email: partial.email,
+    displayName: partial.displayName,
+    avatarUrl: '',
+    tier: 'explorer',
+    tierLabel: '靈感探索員',
+    scopes: ['schedule:rw'],
+    authProvider: provider,
+    authProviders: [provider],
+    isPasskeyEnabled: false,
+    lastSignInAt: new Date().toISOString(),
+    connectedProjects: ['mei-schedule'],
+    hasPassword: true,
+    metadata: { has_password: true }
+  };
+}
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
 
@@ -329,27 +360,116 @@ describe('v1.6.0 UI Moments Integration & Clean Offline Header', () => {
       vi.unstubAllGlobals();
     }
 
-    // F9: Shared Calendar CopyMorphButton
-    fireEvent.click(screen.getByTestId('open-shared-modal-btn'));
-    expect(
-      await screen.findByTestId('shared-calendar-modal', {}, { timeout: 5000 })
-    ).toBeInTheDocument();
-    const copyBtn = document.querySelector<HTMLButtonElement>('[data-testid^="copy-invite-code-"]');
-    expect(copyBtn).not.toBeNull();
-    if (copyBtn) {
+    // F9: Shared Calendar CopyMorphButton (with authenticated cloud member & real shared calendar)
+    cleanup();
+    await localStore.clearAllLocalData();
+    const ownerUid = 'b1111111-1111-4111-8111-111111111111';
+    const sharedCalId = 'b2222222-2222-4222-8222-222222222222';
+    const nowIso = new Date().toISOString();
+    saveCurrentMember(
+      makeMemberProfile({
+        uid: ownerUid,
+        displayName: '動效測試員',
+        email: 'motion@example.com',
+        authProvider: 'email'
+      })
+    );
+    const cleanForCopy = createCleanInitialScheduleState(ownerUid, '動效測試員');
+    cleanForCopy.snapshot.calendars.push({
+      id: sharedCalId,
+      ownerId: ownerUid,
+      name: '動效測試共享群組',
+      description: '驗證 CopyMorphButton',
+      colorToken: 'violet',
+      icon: 'users',
+      calendarSet: 'shared',
+      isShared: true,
+      inviteCode: 'COPY8899',
+      inviteExpiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      visible: true,
+      members: [
+        {
+          calendarId: sharedCalId,
+          userId: ownerUid,
+          displayName: '動效測試員',
+          role: 'owner',
+          joinedAt: nowIso
+        }
+      ],
+      createdAt: nowIso,
+      updatedAt: nowIso
+    });
+    await localStore.resetLocalScheduleDataForOwner(
+      cleanForCopy.snapshot,
+      cleanForCopy.preferences,
+      ownerUid,
+      { broadcast: false }
+    );
+
+    const mockFrom = vi.spyOn(supabase!, 'from').mockImplementation((table: string) => {
+      const rows =
+        table === 'mei_schedule_calendars'
+          ? [
+              {
+                id: sharedCalId,
+                owner_id: ownerUid,
+                name: '動效測試共享群組',
+                description: '驗證 CopyMorphButton',
+                color_token: 'violet',
+                icon: 'users',
+                calendar_set: 'shared',
+                is_shared: true,
+                invite_code: 'COPY8899',
+                invite_expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+                created_at: nowIso,
+                updated_at: nowIso
+              }
+            ]
+          : table === 'mei_schedule_calendar_members'
+            ? [
+                {
+                  calendar_id: sharedCalId,
+                  user_id: ownerUid,
+                  display_name: '動效測試員',
+                  role: 'owner',
+                  joined_at: nowIso
+                }
+              ]
+            : [];
+      const qb: Record<string, unknown> = {
+        select: () => qb,
+        eq: () => qb,
+        in: () => qb,
+        maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
+        upsert: async () => ({ data: null, error: null }),
+        then: (resolve: (v: unknown) => void) => resolve({ data: rows, error: null })
+      };
+      return qb as never;
+    });
+
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId('open-shared-modal-btn'));
+      expect(
+        await screen.findByTestId('shared-calendar-modal', {}, { timeout: 5000 })
+      ).toBeInTheDocument();
+      const copyBtn = await screen.findByTestId(`copy-invite-code-${sharedCalId}`, {}, { timeout: 5000 });
       fireEvent.click(copyBtn);
       await waitFor(() => {
         expect(copyBtn).toHaveAttribute('data-copied', 'true');
       });
-    }
-    fireEvent.click(screen.getByLabelText('關閉共享日曆管理'));
+      fireEvent.click(screen.getByLabelText('關閉共享日曆管理'));
 
-    // F11: EventDetailDrawer BellToggleButton
-    fireEvent.click(screen.getByTestId('mobile-quick-add-fab'));
-    const bellBtn = await screen.findByTestId('event-detail-reminder-bell', {}, { timeout: 5000 });
-    expect(bellBtn).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(bellBtn);
-    expect(bellBtn).toHaveAttribute('aria-checked', 'false');
-    fireEvent.click(screen.getByTestId('event-detail-cancel-btn'));
+      // F11: EventDetailDrawer BellToggleButton
+      fireEvent.click(screen.getByTestId('mobile-quick-add-fab'));
+      const bellBtn = await screen.findByTestId('event-detail-reminder-bell', {}, { timeout: 5000 });
+      expect(bellBtn).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(bellBtn);
+      expect(bellBtn).toHaveAttribute('aria-checked', 'false');
+      fireEvent.click(screen.getByTestId('event-detail-cancel-btn'));
+    } finally {
+      mockFrom.mockRestore();
+    }
   });
 });

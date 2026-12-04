@@ -146,7 +146,12 @@ test('3. Supabase Cloud SSO v3.0 與全數 SQL 資料表 FORCE RLS 強制隔離�
   const sqlDir = path.join(ROOT, 'supabase');
   const sqlFiles = fs.readdirSync(sqlDir).filter((f) => f.endsWith('.sql'));
   assert.ok(sqlFiles.includes('mei_schedule_security_hardening.sql'), '缺少資安強化 SQL 遷移腳本');
+  assert.ok(
+    sqlFiles.includes('mei_schedule_shared_and_cleanup_migration.sql'),
+    '缺少共享群組升級與舊範例零遺失清理遷移 SQL 腳本'
+  );
   const combinedSql = sqlFiles.map((f) => fs.readFileSync(path.join(sqlDir, f), 'utf8')).join('\n');
+  assert.equal(/(?:CREATE|ALTER|DROP)\s+TABLE[^;]*mei_member_/i.test(combinedSql), false);
   const createdTables = new Set();
   for (const m of combinedSql.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(public\.[a-zA-Z0-9_]+)/gi)) {
     createdTables.add(m[1]);

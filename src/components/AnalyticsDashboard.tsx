@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { LucideIcon } from './BrandMark';
+import { LucideIcon, SquircleIconBadge } from './BrandMark';
 import { computeAnalyticsSummary } from '../services/smartScheduler';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { useBackdropDismissGuard, useCardSpotlight } from '../utils/uiMomentsMotion';
@@ -178,7 +178,31 @@ export default function AnalyticsDashboard() {
           </h3>
 
           {summary.categoryBreakdown.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">尚無分類排程或專注紀錄。</p>
+            <div
+              data-testid="analytics-category-empty-state"
+              className="py-6 px-4 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-glass)]/55 text-center space-y-3"
+            >
+              <div className="flex justify-center">
+                <SquircleIconBadge name="pie-chart" size="sm" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs sm:text-sm font-bold text-[var(--text-main)]">
+                  尚無分類排程或專注紀錄
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)] max-w-sm mx-auto leading-relaxed">
+                  新增行程或完成一輪專注番茄鐘後，系統將自動分析您的時間分佈與專注節奏
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="analytics-empty-focus-btn"
+                onClick={() => openModal('focus')}
+                className="btn-sky-secondary px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <LucideIcon name="timer" size={13} />
+                <span>啟動一輪專注番茄鐘</span>
+              </button>
+            </div>
           ) : (
             <div className="space-y-2.5">
               {summary.categoryBreakdown.map((cat) => (

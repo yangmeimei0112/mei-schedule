@@ -332,7 +332,7 @@ export default function MemberPortalModal({
     try {
       await signOutMember();
       onMemberChange(null);
-      onNotify?.('已登出咩創意全站帳號，本機排程資料已安全保留', 'log-out');
+      onNotify?.('已登出咩創意全站帳號，並切換為潔淨本機模式', 'log-out');
       onClose();
     } finally {
       setIsSubmitting(false);

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { LucideIcon } from './BrandMark';
+import { LucideIcon, SquircleIconBadge } from './BrandMark';
 import RecurringDeleteModal from './RecurringDeleteModal';
 import SwipeableEventCard, { SwipeRevealGroup } from './SwipeableEventCard';
 import { LikeBurstLayer, StrokeCheckIndicator } from './UiMomentsPrimitives';
@@ -131,11 +131,54 @@ function AgendaListView({ instances }: AgendaListViewProps) {
 
       {/* Grouped Agenda List */}
       {groupedByDate.length === 0 ? (
-        <div className="bento-glass-card py-12 text-center space-y-2">
-          <LucideIcon name="list-todo" size={28} className="mx-auto theme-accent-text opacity-75" />
-          <p className="text-sm font-bold text-[var(--text-main)]">找不到符合條件的排程項目</p>
-          <p className="text-xs text-[var(--text-muted)]">可調整篩選條件或使用上方自然語言快速新增</p>
-        </div>
+        instances.length === 0 && !searchQuery.trim() && filter === 'all' ? (
+          <div
+            data-testid="agenda-empty-state"
+            className="bento-glass-card py-12 px-5 text-center space-y-4"
+          >
+            <div className="flex justify-center">
+              <SquircleIconBadge name="calendar-plus" size="md" />
+            </div>
+            <div className="space-y-1.5 max-w-sm mx-auto">
+              <p className="text-sm font-extrabold text-[var(--text-main)]">尚未建立任何排程</p>
+              <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                點擊下方按鈕建立第一筆行程，或直接於上方自然語言列輸入時間與標題快速排入
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="agenda-empty-create-btn"
+              onClick={() => openModal('event-create')}
+              className="btn-sky-primary px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <LucideIcon name="plus" size={14} />
+              <span>新增第一筆行程</span>
+            </button>
+          </div>
+        ) : (
+          <div
+            data-testid="agenda-filtered-empty-state"
+            className="bento-glass-card py-12 px-5 text-center space-y-3"
+          >
+            <LucideIcon name="search" size={28} className="mx-auto theme-accent-text opacity-75" />
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-[var(--text-main)]">找不到符合條件的排程項目</p>
+              <p className="text-xs text-[var(--text-muted)]">可調整搜尋關鍵字或切換篩選條件</p>
+            </div>
+            <button
+              type="button"
+              data-testid="agenda-reset-filters-btn"
+              onClick={() => {
+                setFilter('all');
+                setSearchQuery('');
+              }}
+              className="btn-sky-secondary px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <LucideIcon name="rotate-ccw" size={13} />
+              <span>重設篩選條件</span>
+            </button>
+          </div>
+        )
       ) : (
         <SwipeRevealGroup>
           <div className="space-y-4">

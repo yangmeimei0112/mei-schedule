@@ -8,7 +8,73 @@ import {
   formatUltraCompactDate,
   getWeekBounds
 } from '../components/TopNavBar';
-import { SEED_EVT_DEEP_WORK } from '../data/seedData';
+import { atLocalTime, createCleanInitialScheduleState } from '../data/seedData';
+import * as localStore from '../services/localStore';
+
+const TEST_EVT_DEEP_WORK = 'e1111111-1111-4111-8111-111111111111';
+const TEST_EVT_REVIEW = 'e2222222-2222-4222-8222-222222222222';
+
+async function seedViewEventsFixture() {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const clean = createCleanInitialScheduleState('local-guest', undefined, now);
+  const calId = clean.snapshot.calendars[0].id;
+  clean.snapshot.events.push(
+    {
+      id: TEST_EVT_DEEP_WORK,
+      calendarId: calId,
+      creatorId: 'local-guest',
+      title: '介面原型設計與時間軸打磨',
+      notes: '測試視角與時間調整',
+      location: '工作室',
+      startAt: atLocalTime(now, 0, 10, 30),
+      endAt: atLocalTime(now, 0, 12, 0),
+      allDay: false,
+      colorToken: 'sky',
+      categoryTag: '工作',
+      priority: 1,
+      bufferBeforeMin: 0,
+      bufferAfterMin: 0,
+      isFlexible: true,
+      status: 'scheduled',
+      completedAt: null,
+      recurrenceRule: null,
+      subtasks: [],
+      reminderMinutes: [15],
+      externalUid: `mei-${TEST_EVT_DEEP_WORK}@meischedule.app`,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    },
+    {
+      id: TEST_EVT_REVIEW,
+      calendarId: calId,
+      creatorId: 'local-guest',
+      title: '咩創跨平台設計評審會',
+      notes: '測試全域搜尋',
+      location: '線上會議室',
+      startAt: atLocalTime(now, 0, 14, 0),
+      endAt: atLocalTime(now, 0, 15, 0),
+      allDay: false,
+      colorToken: 'violet',
+      categoryTag: '工作',
+      priority: 1,
+      bufferBeforeMin: 0,
+      bufferAfterMin: 0,
+      isFlexible: false,
+      status: 'scheduled',
+      completedAt: null,
+      recurrenceRule: null,
+      subtasks: [],
+      reminderMinutes: [15],
+      externalUid: `mei-${TEST_EVT_REVIEW}@meischedule.app`,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    }
+  );
+  await localStore.resetLocalScheduleDataForOwner(clean.snapshot, clean.preferences, 'local-guest', {
+    broadcast: false
+  });
+}
 
 describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Command Palette', () => {
   it('creates an event via bilingual natural language QuickCaptureBar and supports Undo from Toast', async () => {
@@ -38,8 +104,9 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
   });
 
   it('switches across all 5 views (day / 3day / week / month / agenda) and renders titled color pills in MonthView', async () => {
+    await seedViewEventsFixture();
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId(`timeline-event-${TEST_EVT_DEEP_WORK}`)).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('view-tab-3day'));
     expect(screen.getByTestId('three-day-view')).toBeInTheDocument();
@@ -56,7 +123,7 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
     fireEvent.click(screen.getByTestId('view-tab-month'));
     expect(screen.getByTestId('month-view')).toBeInTheDocument();
     // Verify MonthView displays titled event pills with automatic line wrap (NEVER gray-dot-only or ellipsis truncation)
-    const monthPills = screen.getAllByTestId(`month-event-pill-${SEED_EVT_DEEP_WORK}`);
+    const monthPills = screen.getAllByTestId(`month-event-pill-${TEST_EVT_DEEP_WORK}`);
     expect(monthPills.length).toBeGreaterThan(0);
     expect(monthPills[0].textContent).toContain('介面原型設計與時間軸打磨');
     expect(monthPills[0].querySelector('.schedule-title-wrap')).not.toBeNull();
@@ -67,11 +134,12 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
   });
 
   it('supports -15m/+15m mobile-safe duration adjustment and Cmd+K global command palette search', async () => {
+    await seedViewEventsFixture();
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId(`resize-plus-15-${TEST_EVT_DEEP_WORK}`)).toBeInTheDocument());
 
-    // Resize seeded event by +15m
-    fireEvent.click(screen.getByTestId(`resize-plus-15-${SEED_EVT_DEEP_WORK}`));
+    // Resize user event by +15m
+    fireEvent.click(screen.getByTestId(`resize-plus-15-${TEST_EVT_DEEP_WORK}`));
     await waitFor(() => {
       expect(screen.getByTestId('studio-toast')).toHaveTextContent('已調整行程時間塊');
     });

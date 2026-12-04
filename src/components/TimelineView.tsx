@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { LucideIcon } from './BrandMark';
+import { LucideIcon, SquircleIconBadge } from './BrandMark';
 import RecurringDeleteModal from './RecurringDeleteModal';
 import SwipeableEventCard, { SwipeRevealGroup } from './SwipeableEventCard';
 import { LikeBurstLayer, OdometerNumber, StrokeCheckIndicator } from './UiMomentsPrimitives';
@@ -190,7 +190,9 @@ function TimelineView({ instances }: TimelineViewProps) {
       categoryTag: '工作',
       isFlexible: true
     });
-    selectEvent(created.id, selectedDate);
+    if (created) {
+      selectEvent(created.id, selectedDate);
+    }
   };
 
   const totalReleasedMinutes = timedEvents.reduce((sum, e) => sum + (e.releasedMinutes || 0), 0);
@@ -285,32 +287,39 @@ function TimelineView({ instances }: TimelineViewProps) {
           </div>
 
           {timedEvents.length === 0 ? (
-            <div className="py-12 text-center space-y-3">
-              <LucideIcon name="calendar-days" size={32} className="mx-auto theme-accent-text opacity-75" />
-              <div className="space-y-1">
-                <p className="text-sm font-bold text-[var(--text-main)]">這一天目前完全空閒</p>
-                <p className="text-xs text-[var(--text-muted)]">
-                  在上方直接輸入行程，或打開右上角「待辦」拖入右側時段格
+            <div
+              data-testid="timeline-empty-state"
+              className="py-12 px-4 rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-subtle)]/45 text-center space-y-4"
+            >
+              <div className="flex justify-center">
+                <SquircleIconBadge name="calendar-days" size="md" />
+              </div>
+              <div className="space-y-1.5 max-w-sm mx-auto">
+                <p className="text-sm font-extrabold text-[var(--text-main)]">這一天目前完全空閒</p>
+                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                  可立即建立第一筆行程、使用上方自然語言列快速排入，或展開待辦收件匣將任務拖入右側時段格
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const base = parseLocalDateKey(selectedDate);
-                  const start = new Date(
-                    base.getFullYear(),
-                    base.getMonth(),
-                    base.getDate(),
-                    preferences.workStartHour,
-                    0
-                  ).getTime();
-                  handleCreateInSlot(start);
-                }}
-                className="btn-sky-primary px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <LucideIcon name="plus" size={14} />
-                <span>建立第一個時間塊</span>
-              </button>
+              <div className="flex items-center justify-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  data-testid="timeline-empty-create-btn"
+                  onClick={() => openModal('event-create')}
+                  className="btn-sky-primary px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <LucideIcon name="plus" size={14} />
+                  <span>新增第一筆行程</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="timeline-empty-inbox-btn"
+                  onClick={() => setInboxDrawerOpen(true)}
+                  className="btn-sky-secondary px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <LucideIcon name="inbox" size={14} />
+                  <span>開啟待辦收件匣</span>
+                </button>
+              </div>
             </div>
           ) : (
             <SwipeRevealGroup>

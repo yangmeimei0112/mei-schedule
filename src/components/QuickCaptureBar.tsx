@@ -23,7 +23,9 @@ const QuickCaptureBar = forwardRef<HTMLInputElement, QuickCaptureBarProps>(funct
     preferences,
     createEvent,
     createTask,
-    setSelectedDate
+    setSelectedDate,
+    getCurrentUserRoleForCalendar,
+    getDefaultWritableCalendar
   } = useScheduleStore();
 
   const refDate = useMemo(() => {
@@ -46,15 +48,20 @@ const QuickCaptureBar = forwardRef<HTMLInputElement, QuickCaptureBarProps>(funct
     const raw = inputValue.trim();
     if (!raw || !parsed) return;
 
-    // Pick calendar matching tag/set if possible
+    // Pick writable calendar matching tag/set if possible, otherwise default personal writable calendar
+    const writableCalendars = calendars.filter(
+      (c) => getCurrentUserRoleForCalendar(c.id) !== 'viewer'
+    );
     const matchedCal =
-      calendars.find(
+      writableCalendars.find(
         (c) =>
           (parsed.categoryTag === '工作' && c.calendarSet === 'work') ||
           (parsed.categoryTag === '個人' && c.calendarSet === 'personal') ||
           (parsed.categoryTag === '學習' && c.calendarSet === 'study') ||
           (parsed.categoryTag === '共享' && c.calendarSet === 'shared')
-      ) || calendars[0];
+      ) ||
+      getDefaultWritableCalendar() ||
+      writableCalendars[0];
 
     if (captureAsTask) {
       const dueDate = parsed.hasExplicitDate ? parsed.startAt.slice(0, 10) : null;

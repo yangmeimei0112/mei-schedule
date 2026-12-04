@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { LucideIcon } from './BrandMark';
+import { LucideIcon, SquircleIconBadge } from './BrandMark';
 import RecurringDeleteModal from './RecurringDeleteModal';
 import SwipeableEventCard, { SwipeRevealGroup } from './SwipeableEventCard';
 import { COLOR_TOKEN_PALETTE, formatLocalDate } from '../data/seedData';
@@ -211,7 +211,9 @@ function MonthView({ instances }: MonthViewProps) {
                   ).toISOString(),
                   isFlexible: true
                 });
-                selectEvent(created.id, selectedDate);
+                if (created) {
+                  selectEvent(created.id, selectedDate);
+                }
               }}
               className="btn-sky-primary px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1"
             >
@@ -222,7 +224,20 @@ function MonthView({ instances }: MonthViewProps) {
         </div>
 
         {selectedDayEvents.length === 0 ? (
-          <p className="text-xs text-[var(--text-muted)] py-3">這一天尚無排程行程。</p>
+          <div
+            data-testid="month-day-empty-state"
+            className="py-7 px-4 rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-subtle)]/45 text-center space-y-2.5"
+          >
+            <div className="flex justify-center">
+              <SquircleIconBadge name="calendar-days" size="sm" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs sm:text-sm font-bold text-[var(--text-main)]">這一天尚無排程行程</p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                點擊右上角「新增該日行程」或於上方自然語言列直接排入
+              </p>
+            </div>
+          </div>
         ) : (
           <SwipeRevealGroup>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

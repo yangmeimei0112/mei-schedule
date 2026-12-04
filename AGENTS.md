@@ -16,11 +16,11 @@
 - **行動端浮動元件防重疊**：在手機端當底部懸浮按鈕或 `mei-dock.js` 作用中時，Toast 必須自動上移至 `bottom-36 sm:bottom-24`，並加上 `max-w-[calc(100vw-2rem)]` 防止窄屏溢位。
 
 ## 3. 全站會員註冊、Gmail 快速登入、憑證綁定與跨專案 SSO 規範 (Supabase Cloud SSO v3.0)
-- **本機離線優先 (Local-First)**：免登入開箱即用，所有排程、待辦、專注紀錄與共享示範均優先讀寫本機 IndexedDB (`mei_schedule_db_v1`，含 `localStorage` 與記憶體安全降級)；登入後無縫合併同步至雲端。
+- **本機離線優先 (Local-First) 與零範例初始化**：免登入開箱即用，全新訪客與新註冊會員一律僅初始化 1 個隨機 `UUID v4` 個人日曆「我的行事曆」，共享群組、行程、待辦、留言與專注紀錄全數為 0（零任何預設群組或範例資料）；所有本機資料讀寫 IndexedDB (`mei_schedule_db_v1`，含 `localStorage` 與記憶體安全降級)，並於登出或跨帳號切換時徹底清空前帳號本機狀態與歷史棧。
 - **正式雲端註冊與驗證碼**：會員註冊表單必須包含「暱稱」、「信箱 (Email)」、「密碼」、「密碼雙重確認」與「純向量 SVG 數學防機器人驗證碼」，完成註冊並同步 `mei_member_profiles`。
 - **原生 Google OAuth 強制帳號選擇規範**：點擊 Google／Gmail 登入必須調用 `supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, queryParams: { access_type: 'offline', prompt: 'select_account' } } })` 導向真實 Google 官方帳號選擇畫面；嚴禁傳入 `skipBrowserRedirect: true`，嚴禁在未完成授權前自動合成 `creator@meistudio.live` 等本地假帳號。
 - **雙重憑證綁定與跨站 SSO**：支援登入後增設密碼、綁定 Gmail 與綁定生物辨識 Passkey；維持 `mei_universal_member_sso_v1`、`mei_universal_sso_channel_v1`、`mei:sso-state-changed` 與 `mei_sso_v2.*` 簽章權杖（拒絕舊版 `MEI-SSO-*`）；嵌入 `public/sdk/mei-dock.js`（Electron `#/tray` 路由自動抑制）。
-- **獨立資料庫與表前綴隔離**：嚴格直連「咩創意工作室」專屬獨立資料庫（`xtyuyuralrnwzsjvyslp` in `ap-northeast-1`，`flowType: 'pkce'`，`storageKey: 'mei_studio_supabase_auth_token_v1'`）；所有排程資料表嚴格採用 `mei_schedule_*` 前綴、`clock_timestamp()` 與 `ENABLE` / `FORCE ROW LEVEL SECURITY`（零污染既有 `mei_member_*` 資料表）；AI 代理僅可撰寫與檢驗 `supabase/mei_schedule_migrations.sql`，嚴禁擅自對遠端資料庫執行 DDL。
+- **獨立資料庫與表前綴隔離**：嚴格直連「咩創意工作室」專屬獨立資料庫（`xtyuyuralrnwzsjvyslp` in `ap-northeast-1`，`flowType: 'pkce'`，`storageKey: 'mei_studio_supabase_auth_token_v1'`）；所有排程資料表嚴格採用 `mei_schedule_*` 前綴、`clock_timestamp()` 與 `ENABLE` / `FORCE ROW LEVEL SECURITY`（零污染既有 `mei_member_*` 資料表）；AI 代理僅可撰寫與檢驗 `supabase/*.sql` 遷移腳本，嚴禁擅自對遠端資料庫執行 DDL。
 
 ## 4. 零系統 Emoji、Lucide 1.75 與三套視覺風格規範
 - **零系統 Unicode Emoji**：全站所有原始碼、HTML、SVG、SQL、測試與文件嚴格禁止命中 `/[\u{1F300}-\u{1FAFF}\u{2300}-\u{23FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u` 之字元（包含 `U+2318`、`U+2713`、`U+2715`、`U+23F0` 等符號區；鍵盤快捷鍵一律以純 ASCII `Cmd/Ctrl + K` 呈現）。100% 使用 Lucide 向量圖示（統一封裝預設 `strokeWidth=1.75`、`absoluteStrokeWidth=true`）。
@@ -42,7 +42,7 @@
   2. `src/components/`：UI 視覺、五大排程視角、五大旗艦模組、會員專區與品牌圖示元件。
   3. `src/services/`：純演算法引擎（NLP、重複規則、智慧預覽排程、ICS）、本機 IndexedDB、Supabase SSO 與雲端同步服務、跨平台通知橋接。
   4. `src/store/`：全域狀態管理與 50 層 Undo/Redo 歷史棧（`useScheduleStore.tsx`）。
-  5. `src/data/`：首次開啟繁體中文示範排程、語意色票與情境日曆組配置（`seedData.ts`）。
+  5. `src/data/`：零範例潔淨初始狀態工廠、舊範例無損清理常數、語意色票與情境日曆組配置（`seedData.ts`）。
   6. `src/styles/`：三套視覺風格 x 亮深雙模式、字體導入與四大比例 `dvh` 響應式樣式（`index.css`）。
   7. `src/__tests__/`：單元／元件／整合測試與 `e2e_requirements/` 分層規格測試。
   8. `electron/`：桌面主程式（`main.ts`）與安全預載橋接（`preload.ts`）。
@@ -58,7 +58,7 @@
 ## 8. 全站主題視覺統一、Android 沉浸透視底部導覽與邀請碼嚴格校驗規範
 - **全站語意主題統一（保留使用者自選行程圖塊底色）**：除行程圖塊／色標（`COLOR_TOKEN_PALETTE`）依使用者所選底色呈現、以及狀態通知膠囊 `StudioToast` 依第 2 條維持高對比淡藍外，全站所有指標圖示、品牌 Logo 底座、頂部／底部導覽列、側欄啟用態、次按鈕、勾選框、捲軸與返回大廳膠囊（`mei-dock.js`）一律必須使用語意主題變數與類別（`.theme-accent-text`、`.theme-accent-deep`、`.theme-accent-solid`、`.theme-accent-soft`、`.theme-nav-top`、`.theme-nav-bottom`、`.theme-checkbox`），禁止於 UI 控制項寫死 `sky-*` 造成切換至極簡／溫暖主題時色系割裂。
 - **Android PWA 沉浸透視底部導覽列**：`public/manifest.webmanifest` 與 `index.html` 嚴禁將 `theme_color` 寫死為亮藍 `#38BDF8`，須以畫布底色 `#F4F9FF` 起步並透過 `#mei-theme-color-meta` 與 `syncNativeStatusBar(resolvedColorMode, designTheme)` 即時同步 6 套主題畫布色；行動端 `MobileBottomNav` 採用懸浮半透明毛玻璃（`.mobile-bottom-nav-float` + `.theme-nav-bottom`），遵循 Chrome Edge-to-Edge `bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px))` 快速路徑，確保底部與按鈕後方直接透視呈現 App 內容。
-- **共享日曆邀請碼嚴格查核**：透過 6 碼邀請碼加入共享日曆時，若邀請碼不存在或未滿 6 碼，一律回報錯誤通知並顯示內嵌警示，嚴禁自動建立示範／新共享日曆團隊；新建共享團隊僅能由「建立新的多人共享日曆」區塊觸發。
+- **共享日曆雲端登入門檻、邀請碼嚴格查核與 `viewer` 留言權限**：建立或透過 6–8 碼邀請碼加入多人共享日曆前必須先登入雲端會員（未登入顯示登入引導並嚴禁產生無法被他人加入的本機假碼）；建立共享群組須等待 Supabase 寫入 `mei_schedule_calendars`（含 `invite_expires_at` 與 `23505` 自動重試）與擁有者 `mei_schedule_calendar_members` 成功後才顯示邀請碼；新成員透過邀請碼加入預設為 `viewer`（行程內容唯讀，但允許於共享行程新增／編輯／刪除自身留言），擁有者可隨時升級為 `editor`、輪替邀請碼或刪除群組，非擁有者可隨時退出群組；嚴禁於邀請碼不存在時自動建立任何新共享團隊。
 - **行動端右下角 `+` 鈕直開空白完整表單**：點擊行動端右下角懸浮 `+` 按鈕（`mobile-quick-add-fab`）必須直接開啟 `EventDetailDrawer` 的空白新增模式（`activeModal === 'event-create'`），所有文字與日期／時間欄位預設空白、取消時不建立任何行程，禁止改為聚焦頂部快速輸入列（`QuickCaptureBar`）。
 - **行動端零卡頓亮暗色切換紀律**：明暗模式與主題狀態必須隔離於獨立 `VisualThemeContext`（切換時嚴禁觸發主行事曆工作區或 42 格迷你月曆重繪）；現代瀏覽器優先啟用原生 GPU 合成 `document.startViewTransition`（搭配 `html.vt-active` 單幀快照與延後 IndexedDB／雲端同步至轉場結束）；不支援 View Transitions 的行動退路於 `<768px` 嚴禁逐幀過渡 `box-shadow` 與多層 `backdrop-filter`。
 - **行程圖塊兩段式左滑移除與桌面懸停刪除紀律**：清單視角（`AgendaListView`）、單日時間軸（`TimelineView`）與月總覽當日明細（`MonthView`）卡片統一透過 `SwipeRevealGroup` ＋ `SwipeableEventCard` 提供 GPU `translate3d` 兩段式左滑手勢（輕滑 `>=36px` 吸附展開 `-88px` 懸浮玫瑰紅移除鈕、深滑 `>=65%` 震動回饋並放開立即移除；靜止時底層寬度為 `0` 確保半透明色卡零透色），`WeekGridView` 多欄窄格不啟用左滑；重複行程統一經 `RecurringDeleteModal` 選擇刪除範圍且所有移除操作均支援一鍵復原與雲端差異同步；電腦端保留 `TimelineView` HTML5 拖曳改期並於懸停柔和顯示 `.desktop-hover-delete-btn`（純觸控裝置自動隱藏），共享日曆 `viewer` 唯讀角色一律停用左滑並隱藏移除鈕。

@@ -23,6 +23,7 @@ import type {
   CalendarRole,
   CalendarSetId,
   ColorMode,
+  ColorToken,
   DesignTheme,
   EventComment,
   FocusSession,
@@ -38,8 +39,9 @@ import type {
   UserPreferences
 } from '../types/schedule';
 import {
+  createCleanInitialScheduleState,
+  createCleanPersonalCalendar,
   createDefaultPreferences,
-  createSeedScheduleData,
   formatLocalDate
 } from '../data/seedData';
 import * as localStore from '../services/localStore';
@@ -51,20 +53,26 @@ import {
   type MemberProfile
 } from '../services/memberAuthService';
 import {
+  addEventCommentRemote,
   calendarMemberToRow,
   calendarToRow,
   commentToRow,
+  createSharedCalendarRemote,
+  deleteSharedCalendarRemote,
   eventToRow,
+  fetchSharedCalendarsSnapshotRemote,
   flushSyncQueue,
   focusSessionToRow,
-  generateSecureInviteCode,
   generateUuidV4,
   joinSharedCalendarRemote,
+  leaveSharedCalendarRemote,
   mergeLocalAndCloudOnSignIn,
   preferencesToRow,
   rotateSharedInviteCodeRemote,
+  sortCalendarsForUser,
   subscribeScheduleRealtime,
-  taskToRow
+  taskToRow,
+  updateSharedCalendarMemberRoleRemote
 } from '../services/scheduleSyncService';
 
 // ============================================================================
@@ -168,14 +176,15 @@ function readCachedBootTheme(): {
 }
 
 function buildInitialState(): ScheduleStoreState {
-  const seed = createSeedScheduleData(new Date(), 'local-guest');
+  const member = loadCurrentMember();
+  const initialOwner = member?.uid || 'local-guest';
+  const clean = createCleanInitialScheduleState(initialOwner, member?.displayName);
   const cachedTheme = readCachedBootTheme();
   const initialPreferences: UserPreferences = {
-    ...seed.preferences,
+    ...clean.preferences,
     ...(cachedTheme.designTheme ? { designTheme: cachedTheme.designTheme } : {}),
     ...(cachedTheme.colorMode ? { colorMode: cachedTheme.colorMode } : {})
   };
-  const member = loadCurrentMember();
   const isDesktopViewport =
     typeof window === 'undefined' ? true : window.innerWidth >= 1024;
   return {
@@ -185,7 +194,7 @@ function buildInitialState(): ScheduleStoreState {
     syncStatusMessage: '',
     lastSyncedAt: null,
     syncQueue: [],
-    present: seed.snapshot,
+    present: clean.snapshot,
     preferences: initialPreferences,
     resolvedColorMode: computeResolvedColorMode(initialPreferences.colorMode),
     past: [],
@@ -227,6 +236,13 @@ type Action =
       type: 'REPLACE_SNAPSHOT_SILENT';
       snapshot: ScheduleDataSnapshot;
       preferences?: UserPreferences;
+    }
+  | {
+      type: 'RESET_FOR_OWNER';
+      snapshot: ScheduleDataSnapshot;
+      preferences: UserPreferences;
+      syncStatus: SyncStatus;
+      syncStatusMessage: string;
     }
   | { type: 'UNDO' }
   | { type: 'REDO' }
@@ -298,6 +314,23 @@ function scheduleReducer(state: ScheduleStoreState, action: Action): ScheduleSto
         present: action.snapshot,
         preferences: nextPrefs,
         resolvedColorMode: computeResolvedColorMode(nextPrefs.colorMode)
+      };
+    }
+
+    case 'RESET_FOR_OWNER': {
+      return {
+        ...state,
+        present: action.snapshot,
+        preferences: action.preferences,
+        resolvedColorMode: computeResolvedColorMode(action.preferences.colorMode),
+        past: [],
+        future: [],
+        selectedEventId: null,
+        selectedInstanceDate: null,
+        syncQueue: [],
+        lastSyncedAt: null,
+        syncStatus: action.syncStatus,
+        syncStatusMessage: action.syncStatusMessage
       };
     }
 
@@ -480,7 +513,7 @@ export interface ScheduleStoreContextValue {
   historyDepth: number;
 
   // Event CRUD & Workflows
-  createEvent: (input: Partial<ScheduleEvent> & { title: string; startAt: string; endAt: string }) => ScheduleEvent;
+  createEvent: (input: Partial<ScheduleEvent> & { title: string; startAt: string; endAt: string }) => ScheduleEvent | null;
   updateEvent: (eventId: string, updates: Partial<ScheduleEvent>, historyLabel?: string) => void;
   moveOrResizeEvent: (eventId: string, startAt: string, endAt: string) => void;
   deleteEvent: (eventId: string) => void;
@@ -506,22 +539,39 @@ export interface ScheduleStoreContextValue {
 
   // Calendars & Shared Collaboration
   createCalendar: (input: Partial<Calendar> & { name: string }) => Calendar;
+  createSharedCalendar: (input: {
+    name: string;
+    description?: string;
+    colorToken?: ColorToken;
+    validDays?: number;
+  }) => Promise<{ success: boolean; calendar?: Calendar; error?: string; requireAuth?: boolean }>;
   updateCalendar: (calendarId: string, updates: Partial<Calendar>) => void;
   deleteCalendar: (calendarId: string) => boolean;
   toggleCalendarVisibility: (calendarId: string) => void;
   setActiveCalendarSet: (setId: CalendarSetId) => void;
-  joinSharedCalendar: (inviteCode: string) => Promise<{ success: boolean; calendar?: Calendar; error?: string }>;
+  joinSharedCalendar: (inviteCode: string) => Promise<{
+    success: boolean;
+    calendar?: Calendar;
+    alreadyOwner?: boolean;
+    requireAuth?: boolean;
+    error?: string;
+  }>;
   rotateCalendarInviteCode: (
     calendarId: string,
     validDays?: number
-  ) => Promise<{ success: boolean; inviteCode?: string; error?: string }>;
+  ) => Promise<{ success: boolean; inviteCode?: string; inviteExpiresAt?: string; error?: string }>;
+  refreshSharedCalendars: () => Promise<{ success: boolean; error?: string }>;
+  leaveSharedCalendar: (calendarId: string) => Promise<{ success: boolean; error?: string }>;
+  deleteSharedCalendar: (calendarId: string) => Promise<{ success: boolean; error?: string }>;
   updateCalendarMemberRole: (calendarId: string, userId: string, role: CalendarRole) => void;
   removeCalendarMember: (calendarId: string, userId: string) => boolean;
   getCurrentUserRoleForCalendar: (calendarId: string) => CalendarRole;
+  getDefaultWritableCalendar: () => Calendar | null;
 
   // Comments & Focus Sessions
   addEventComment: (eventId: string, body: string) => EventComment | null;
-  deleteEventComment: (commentId: string) => void;
+  updateEventComment: (commentId: string, body: string) => EventComment | null;
+  deleteEventComment: (commentId: string) => boolean;
   recordFocusSession: (input: Omit<FocusSession, 'id' | 'userId'>) => FocusSession;
 
   // Preferences, History, Auth, Navigation & Toast
@@ -596,6 +646,8 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
   stateRef.current = state;
   const mutatedBeforeHydrateRef = useRef(false);
   const prefsMutatedBeforeHydrateRef = useRef(false);
+  const activeOwnerIdRef = useRef<string>(state.currentMember?.uid || 'local-guest');
+  const realtimeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Isolated Toast, Theme Transition & Visual Theme states prevent full-tree re-renders on Light/Dark swaps
   const [toastState, setToastState] = useState<ToastState | null>(null);
@@ -768,12 +820,25 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
 
   const getCurrentUserRoleForCalendar = useCallback((calendarId: string): CalendarRole => {
     const cal = stateRef.current.present.calendars.find((c) => c.id === calendarId);
-    if (!cal) return 'owner';
+    if (!cal) return 'viewer';
     const uid = stateRef.current.currentMember?.uid || 'local-guest';
-    if (cal.ownerId === uid || cal.ownerId === 'local-guest') return 'owner';
+    if (cal.ownerId === uid) return 'owner';
+    if (!cal.isShared && cal.ownerId === 'local-guest' && uid === 'local-guest') return 'owner';
     const membership = cal.members?.find((m) => m.userId === uid);
-    return membership?.role || 'owner';
+    return membership?.role || 'viewer';
   }, []);
+
+  const getDefaultWritableCalendar = useCallback((): Calendar | null => {
+    const cals = stateRef.current.present.calendars;
+    const uid = stateRef.current.currentMember?.uid || 'local-guest';
+    return (
+      cals.find((c) => !c.isShared && c.ownerId === uid && c.visible !== false) ||
+      cals.find((c) => !c.isShared && c.ownerId === uid) ||
+      cals.find((c) => !c.isShared) ||
+      cals.find((c) => getCurrentUserRoleForCalendar(c.id) !== 'viewer') ||
+      null
+    );
+  }, [getCurrentUserRoleForCalendar]);
 
   // ==========================================================================
   // Atomic Undo / Redo Engine (50-Depth Cap + Stale Toast Guard)
@@ -838,10 +903,17 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
   // ==========================================================================
 
   const createEvent = useCallback(
-    (input: Partial<ScheduleEvent> & { title: string; startAt: string; endAt: string }): ScheduleEvent => {
+    (input: Partial<ScheduleEvent> & { title: string; startAt: string; endAt: string }): ScheduleEvent | null => {
       const nowIso = new Date().toISOString();
       const uid = getActiveUserId();
-      const defaultCalId = stateRef.current.present.calendars[0]?.id || generateUuidV4();
+      const defaultCal = getDefaultWritableCalendar();
+      const targetCalId = input.calendarId || defaultCal?.id || generateUuidV4();
+
+      if (input.calendarId && getCurrentUserRoleForCalendar(input.calendarId) === 'viewer') {
+        showToast('您在此共享日曆為檢視者權限，無法新增行程', { icon: 'lock' });
+        return null;
+      }
+
       const startMs = Date.parse(input.startAt);
       let endIso = input.endAt;
       if (!Number.isNaN(startMs) && (Number.isNaN(Date.parse(endIso)) || Date.parse(endIso) <= startMs)) {
@@ -850,7 +922,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
 
       const newEvent: ScheduleEvent = {
         id: input.id || generateUuidV4(),
-        calendarId: input.calendarId || defaultCalId,
+        calendarId: targetCalId,
         creatorId: input.creatorId || uid,
         title: sanitizeInputText(input.title).slice(0, 200) || '未命名行程',
         notes: sanitizeInputText(input.notes || ''),
@@ -893,7 +965,14 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
 
       return newEvent;
     },
-    [commitUndoable, enqueueCloudOps, getActiveUserId]
+    [
+      commitUndoable,
+      enqueueCloudOps,
+      getActiveUserId,
+      getCurrentUserRoleForCalendar,
+      getDefaultWritableCalendar,
+      showToast
+    ]
   );
 
   const updateEvent = useCallback(
@@ -1136,7 +1215,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
 
       const nowIso = new Date().toISOString();
       const uid = getActiveUserId();
-      const defaultCalId = stateRef.current.present.calendars[0]?.id || generateUuidV4();
+      const defaultCalId = getDefaultWritableCalendar()?.id || generateUuidV4();
       const queueBatch: SyncQueueItem[] = [];
       let appliedCount = 0;
 
@@ -1150,9 +1229,13 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
             if (prop.action === 'schedule_task') {
               const task = nextTasks.find((t) => t.id === prop.targetId);
               if (!task) continue;
+              const resolvedCalId =
+                task.calendarId && getCurrentUserRoleForCalendar(task.calendarId) !== 'viewer'
+                  ? task.calendarId
+                  : defaultCalId;
               const newEvt: ScheduleEvent = {
                 id: generateUuidV4(),
-                calendarId: task.calendarId || defaultCalId,
+                calendarId: resolvedCalId,
                 creatorId: uid,
                 title: task.title,
                 notes: task.notes,
@@ -1242,7 +1325,13 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       enqueueCloudOps(queueBatch);
       return { appliedCount, entryId };
     },
-    [commitUndoable, enqueueCloudOps, getActiveUserId]
+    [
+      commitUndoable,
+      enqueueCloudOps,
+      getActiveUserId,
+      getCurrentUserRoleForCalendar,
+      getDefaultWritableCalendar
+    ]
   );
 
   // ==========================================================================
@@ -1253,10 +1342,11 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     (input: Partial<ScheduleTask> & { title: string }): ScheduleTask => {
       const nowIso = new Date().toISOString();
       const uid = getActiveUserId();
+      const defaultCalId = getDefaultWritableCalendar()?.id ?? null;
       const newTask: ScheduleTask = {
         id: input.id || generateUuidV4(),
         userId: input.userId || uid,
-        calendarId: input.calendarId ?? stateRef.current.present.calendars[0]?.id ?? null,
+        calendarId: input.calendarId ?? defaultCalId,
         scheduledEventId: input.scheduledEventId ?? null,
         title: sanitizeInputText(input.title).slice(0, 200) || '未命名待辦',
         notes: sanitizeInputText(input.notes || ''),
@@ -1289,7 +1379,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       ]);
       return newTask;
     },
-    [commitUndoable, enqueueCloudOps, getActiveUserId]
+    [commitUndoable, enqueueCloudOps, getActiveUserId, getDefaultWritableCalendar]
   );
 
   const updateTask = useCallback(
@@ -1368,9 +1458,14 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
         endAt || new Date(startMs + Math.max(15, task.estimatedMinutes || 30) * 60000).toISOString();
       const nowIso = new Date().toISOString();
       const uid = getActiveUserId();
+      const candidateCalId = calendarId || task.calendarId || undefined;
+      const writableCalId =
+        candidateCalId && getCurrentUserRoleForCalendar(candidateCalId) !== 'viewer'
+          ? candidateCalId
+          : getDefaultWritableCalendar()?.id || generateUuidV4();
       const newEvt: ScheduleEvent = {
         id: generateUuidV4(),
-        calendarId: calendarId || task.calendarId || stateRef.current.present.calendars[0]?.id || generateUuidV4(),
+        calendarId: writableCalId,
         creatorId: uid,
         title: task.title,
         notes: task.notes,
@@ -1424,7 +1519,13 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
 
       return newEvt;
     },
-    [commitUndoable, enqueueCloudOps, getActiveUserId]
+    [
+      commitUndoable,
+      enqueueCloudOps,
+      getActiveUserId,
+      getCurrentUserRoleForCalendar,
+      getDefaultWritableCalendar
+    ]
   );
 
   // ==========================================================================
@@ -1435,8 +1536,9 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     (input: Partial<Calendar> & { name: string }): Calendar => {
       const nowIso = new Date().toISOString();
       const uid = getActiveUserId();
-      const displayName = stateRef.current.currentMember?.displayName || '我 (擁有者)';
-      const isShared = Boolean(input.isShared);
+      const displayName = stateRef.current.currentMember?.displayName || '我';
+      // Shared calendars MUST be created via cloud-confirmed createSharedCalendar; never fabricate fake guest invite codes
+      const allowShared = Boolean(input.isShared) && isValidUuid(uid);
       const id = input.id || generateUuidV4();
       const newCal: Calendar = {
         id,
@@ -1444,11 +1546,11 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
         name: sanitizeInputText(input.name).slice(0, 80) || '新行事曆',
         description: sanitizeInputText(input.description || ''),
         colorToken: input.colorToken || 'sky',
-        icon: input.icon || (isShared ? 'users' : 'calendar'),
-        calendarSet: input.calendarSet || (isShared ? 'shared' : 'personal'),
-        isShared,
-        inviteCode: isShared ? input.inviteCode || generateSecureInviteCode(8) : null,
-        inviteExpiresAt: isShared ? input.inviteExpiresAt || new Date(Date.now() + 7 * 86_400_000).toISOString() : null,
+        icon: input.icon || (allowShared ? 'users' : 'calendar'),
+        calendarSet: input.calendarSet || (allowShared ? 'shared' : 'personal'),
+        isShared: allowShared,
+        inviteCode: allowShared ? input.inviteCode || null : null,
+        inviteExpiresAt: allowShared ? input.inviteExpiresAt || null : null,
         visible: true,
         members: input.members
           ? input.members.map((m) => ({ ...m, calendarId: m.calendarId || id }))
@@ -1467,10 +1569,10 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
 
       commitUndoable(`已建立行事曆「${newCal.name}」`, (prev) => ({
         ...prev,
-        calendars: [...prev.calendars, newCal]
-      }), { icon: isShared ? 'users' : 'calendar' });
+        calendars: sortCalendarsForUser([...prev.calendars, newCal], uid)
+      }), { icon: allowShared ? 'users' : 'calendar' });
 
-      enqueueCloudOps([
+      const ops: SyncQueueItem[] = [
         {
           id: generateUuidV4(),
           entity: 'calendars',
@@ -1480,17 +1582,88 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
           queuedAt: nowIso,
           retryCount: 0
         }
-      ]);
+      ];
+      if (allowShared && newCal.members?.[0]) {
+        ops.push({
+          id: generateUuidV4(),
+          entity: 'calendar_members',
+          operation: 'upsert',
+          recordId: `${newCal.id}::${uid}`,
+          payload: calendarMemberToRow(newCal.members[0]),
+          queuedAt: nowIso,
+          retryCount: 0
+        });
+      }
+      enqueueCloudOps(ops);
 
       return newCal;
     },
     [commitUndoable, enqueueCloudOps, getActiveUserId]
   );
 
+  const createSharedCalendar = useCallback(
+    async (input: {
+      name: string;
+      description?: string;
+      colorToken?: ColorToken;
+      validDays?: number;
+    }): Promise<{ success: boolean; calendar?: Calendar; error?: string; requireAuth?: boolean }> => {
+      const member = stateRef.current.currentMember;
+      if (!member || !isValidUuid(member.uid)) {
+        const msg = '請先登入咩創意雲端會員帳號，才能建立多人共享日曆。';
+        showToast(msg, { icon: 'shield-check' });
+        return { success: false, requireAuth: true, error: msg };
+      }
+
+      const cleanName = sanitizeInputText(input.name).slice(0, 80);
+      if (!cleanName) {
+        return { success: false, error: '請輸入共享日曆名稱' };
+      }
+
+      const remote = await createSharedCalendarRemote(
+        {
+          ownerId: member.uid,
+          name: cleanName,
+          description: sanitizeInputText(input.description || '') || '多人協作共享日曆',
+          colorToken: input.colorToken || 'violet',
+          icon: 'users',
+          validDays: input.validDays ?? 7
+        },
+        member.displayName || '擁有者'
+      );
+
+      if (!remote.success || !remote.calendar) {
+        const errMsg = remote.error || '建立雲端共享日曆失敗，請稍後再試。';
+        showToast(errMsg, { icon: 'circle-alert', durationMs: 4800 });
+        return { success: false, error: errMsg };
+      }
+
+      const created = remote.calendar;
+      const nextSnapshot: ScheduleDataSnapshot = {
+        ...stateRef.current.present,
+        calendars: sortCalendarsForUser(
+          [...stateRef.current.present.calendars.filter((c) => c.id !== created.id), created],
+          member.uid
+        )
+      };
+      dispatch({ type: 'REPLACE_SNAPSHOT_SILENT', snapshot: nextSnapshot });
+      persistSnapshot(nextSnapshot);
+      showToast(`已建立共享日曆「${created.name}」，邀請碼：${created.inviteCode}`, {
+        icon: 'users'
+      });
+      return { success: true, calendar: created };
+    },
+    [persistSnapshot, showToast]
+  );
+
   const updateCalendar = useCallback(
     (calendarId: string, updates: Partial<Calendar>) => {
       const target = stateRef.current.present.calendars.find((c) => c.id === calendarId);
       if (!target) return;
+      if (getCurrentUserRoleForCalendar(calendarId) !== 'owner') {
+        showToast('僅行事曆擁有者可修改日曆設定', { icon: 'lock' });
+        return;
+      }
       const nowIso = new Date().toISOString();
       const updated: Calendar = {
         ...target,
@@ -1514,23 +1687,50 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
         }
       ]);
     },
-    [commitUndoable, enqueueCloudOps]
+    [commitUndoable, enqueueCloudOps, getCurrentUserRoleForCalendar, showToast]
   );
 
   const deleteCalendar = useCallback(
     (calendarId: string): boolean => {
-      if (stateRef.current.present.calendars.length <= 1) {
-        showToast('至少需保留一個行事曆', { icon: 'circle-alert' });
-        return false;
-      }
       const target = stateRef.current.present.calendars.find((c) => c.id === calendarId);
       if (!target) return false;
+      if (getCurrentUserRoleForCalendar(calendarId) !== 'owner') {
+        showToast('僅行事曆擁有者可刪除此行事曆', { icon: 'lock' });
+        return false;
+      }
+      const remainingPersonal = stateRef.current.present.calendars.filter(
+        (c) => c.id !== calendarId && !c.isShared
+      );
+      if (!target.isShared && remainingPersonal.length === 0) {
+        showToast('至少需保留一個個人行事曆', { icon: 'circle-alert' });
+        return false;
+      }
       const nowIso = new Date().toISOString();
+      const removedEventIds = new Set(
+        stateRef.current.present.events.filter((e) => e.calendarId === calendarId).map((e) => e.id)
+      );
+
       commitUndoable(`已刪除行事曆「${target.name}」`, (prev) => ({
         ...prev,
         calendars: prev.calendars.filter((c) => c.id !== calendarId),
-        events: prev.events.filter((e) => e.calendarId !== calendarId)
+        events: prev.events.filter((e) => e.calendarId !== calendarId),
+        comments: prev.comments.filter((c) => !removedEventIds.has(c.eventId)),
+        tasks: prev.tasks.map((t) => {
+          const unlinkCal = t.calendarId === calendarId;
+          const unlinkEvt = Boolean(t.scheduledEventId && removedEventIds.has(t.scheduledEventId));
+          if (!unlinkCal && !unlinkEvt) return t;
+          return {
+            ...t,
+            calendarId: unlinkCal ? null : t.calendarId,
+            scheduledEventId: unlinkEvt ? null : t.scheduledEventId,
+            updatedAt: nowIso
+          };
+        })
       }), { icon: 'trash-2' });
+
+      if (stateRef.current.selectedEventId && removedEventIds.has(stateRef.current.selectedEventId)) {
+        dispatch({ type: 'SELECT_EVENT', eventId: null });
+      }
 
       enqueueCloudOps([
         {
@@ -1544,7 +1744,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       ]);
       return true;
     },
-    [commitUndoable, enqueueCloudOps, showToast]
+    [commitUndoable, enqueueCloudOps, getCurrentUserRoleForCalendar, showToast]
   );
 
   const toggleCalendarVisibility = useCallback(
@@ -1775,70 +1975,222 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     [updatePreferences]
   );
 
+  const removeSharedCalendarLocally = useCallback(
+    (calendarId: string) => {
+      const prev = stateRef.current.present;
+      const uid = getActiveUserId();
+      const nowIso = new Date().toISOString();
+      const removedEventIds = new Set(
+        prev.events.filter((e) => e.calendarId === calendarId).map((e) => e.id)
+      );
+      let nextCalendars = prev.calendars.filter((c) => c.id !== calendarId);
+      if (!nextCalendars.some((c) => !c.isShared)) {
+        nextCalendars = [
+          createCleanPersonalCalendar(uid, stateRef.current.currentMember?.displayName),
+          ...nextCalendars
+        ];
+      }
+      const nextSnapshot: ScheduleDataSnapshot = {
+        ...prev,
+        calendars: sortCalendarsForUser(nextCalendars, uid),
+        events: prev.events.filter((e) => e.calendarId !== calendarId),
+        comments: prev.comments.filter((c) => !removedEventIds.has(c.eventId)),
+        tasks: prev.tasks.map((t) => {
+          const unlinkCal = t.calendarId === calendarId;
+          const unlinkEvt = Boolean(t.scheduledEventId && removedEventIds.has(t.scheduledEventId));
+          if (!unlinkCal && !unlinkEvt) return t;
+          return {
+            ...t,
+            calendarId: unlinkCal ? null : t.calendarId,
+            scheduledEventId: unlinkEvt ? null : t.scheduledEventId,
+            updatedAt: nowIso
+          };
+        })
+      };
+      dispatch({ type: 'REPLACE_SNAPSHOT_SILENT', snapshot: nextSnapshot });
+      persistSnapshot(nextSnapshot);
+      if (stateRef.current.selectedEventId && removedEventIds.has(stateRef.current.selectedEventId)) {
+        dispatch({ type: 'SELECT_EVENT', eventId: null });
+      }
+    },
+    [getActiveUserId, persistSnapshot]
+  );
+
+  const refreshSharedCalendars = useCallback(async (): Promise<{ success: boolean; error?: string }> => {
+    const member = stateRef.current.currentMember;
+    if (!member || !isValidUuid(member.uid)) {
+      return { success: false, error: '尚未登入雲端會員' };
+    }
+
+    const res = await fetchSharedCalendarsSnapshotRemote(member.uid);
+    if (!res.success) {
+      return { success: false, error: res.error || '重新整理共享日曆失敗' };
+    }
+
+    const prev = stateRef.current.present;
+    const visibilityById = new Map(prev.calendars.map((c) => [c.id, c.visible !== false]));
+    const personalCalendars = prev.calendars.filter((c) => !c.isShared);
+    const freshSharedCalendars = res.calendars.map((c) => ({
+      ...c,
+      visible: visibilityById.has(c.id) ? visibilityById.get(c.id)! : true
+    }));
+
+    const nextCalendars = sortCalendarsForUser(
+      [...personalCalendars, ...freshSharedCalendars],
+      member.uid
+    );
+    const personalCalIdSet = new Set(personalCalendars.map((c) => c.id));
+    const validCalIdSet = new Set(nextCalendars.map((c) => c.id));
+
+    const keptPersonalEvents = prev.events.filter((e) => personalCalIdSet.has(e.calendarId));
+    const mergedEventMap = new Map<string, ScheduleEvent>();
+    for (const evt of keptPersonalEvents) mergedEventMap.set(evt.id, evt);
+    for (const evt of res.events) mergedEventMap.set(evt.id, evt);
+    const nextEvents = Array.from(mergedEventMap.values());
+    const validEventIdSet = new Set(nextEvents.map((e) => e.id));
+    const personalEventIdSet = new Set(keptPersonalEvents.map((e) => e.id));
+
+    const mergedCommentMap = new Map<string, EventComment>();
+    for (const c of prev.comments) {
+      if (personalEventIdSet.has(c.eventId)) {
+        mergedCommentMap.set(c.id, c);
+      }
+    }
+    for (const c of res.comments) {
+      if (validEventIdSet.has(c.eventId)) {
+        mergedCommentMap.set(c.id, c);
+      }
+    }
+    const nextComments = Array.from(mergedCommentMap.values()).sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt)
+    );
+
+    const nowIso = new Date().toISOString();
+    const nextTasks = prev.tasks.map((t) => {
+      const invalidCal = Boolean(t.calendarId && !validCalIdSet.has(t.calendarId));
+      const invalidEvt = Boolean(t.scheduledEventId && !validEventIdSet.has(t.scheduledEventId));
+      if (!invalidCal && !invalidEvt) return t;
+      return {
+        ...t,
+        calendarId: invalidCal ? null : t.calendarId,
+        scheduledEventId: invalidEvt ? null : t.scheduledEventId,
+        updatedAt: nowIso
+      };
+    });
+
+    const nextSnapshot: ScheduleDataSnapshot = {
+      ...prev,
+      calendars: nextCalendars,
+      events: nextEvents,
+      comments: nextComments,
+      tasks: nextTasks
+    };
+    dispatch({ type: 'REPLACE_SNAPSHOT_SILENT', snapshot: nextSnapshot });
+    persistSnapshot(nextSnapshot);
+
+    if (stateRef.current.selectedEventId && !validEventIdSet.has(stateRef.current.selectedEventId)) {
+      dispatch({ type: 'SELECT_EVENT', eventId: null });
+    }
+    return { success: true };
+  }, [persistSnapshot]);
+
   const joinSharedCalendar = useCallback(
-    async (inviteCode: string): Promise<{ success: boolean; calendar?: Calendar; error?: string }> => {
+    async (inviteCode: string): Promise<{
+      success: boolean;
+      calendar?: Calendar;
+      alreadyOwner?: boolean;
+      requireAuth?: boolean;
+      error?: string;
+    }> => {
+      const member = stateRef.current.currentMember;
+      if (!member || !isValidUuid(member.uid)) {
+        const msg = '請先登入咩創意雲端會員帳號，才能透過邀請碼加入共享日曆。';
+        showToast(msg, { icon: 'shield-check' });
+        return { success: false, requireAuth: true, error: msg };
+      }
+
       const cleanCode = inviteCode.trim().toUpperCase();
       if (!cleanCode || cleanCode.length < 6) {
-        const msg = '請輸入完整的 6 碼共享日曆邀請碼';
+        const msg = '請輸入完整的 6–8 碼共享日曆邀請碼';
         showToast(msg, { icon: 'circle-alert' });
         return { success: false, error: msg };
       }
 
-      const member = stateRef.current.currentMember;
-      const displayName = member?.displayName || '本機協作成員';
-
-      if (member && isValidUuid(member.uid)) {
-        const remote = await joinSharedCalendarRemote(cleanCode, displayName);
-        if (remote.mode === 'cloud') {
-          if (remote.error || !remote.calendar) {
-            const errMsg =
-              remote.error || `邀請碼「${cleanCode}」不存在或已失效，請確認後再試。`;
-            showToast(errMsg, { icon: 'circle-alert' });
-            return { success: false, error: errMsg };
-          }
-          const exists = stateRef.current.present.calendars.some((c) => c.id === remote.calendar!.id);
-          const mergedEvents = [...stateRef.current.present.events];
-          for (const evt of remote.events) {
-            if (!mergedEvents.some((e) => e.id === evt.id)) mergedEvents.push(evt);
-          }
-          commitUndoable(
-            `已加入共享日曆「${remote.calendar.name}」`,
-            (prev) => ({
-              ...prev,
-              calendars: exists
-                ? prev.calendars.map((c) => (c.id === remote.calendar!.id ? remote.calendar! : c))
-                : [...prev.calendars, remote.calendar!],
-              events: mergedEvents
-            }),
-            { icon: 'users' }
-          );
-          return { success: true, calendar: remote.calendar };
-        }
-      }
-
-      // Local lookup: ONLY join an already-existing shared calendar with matching invite code.
-      // NEVER auto-create a new shared team here — creating new teams is exclusively handled
-      // by the "建立新的多人共享日曆" section.
       const existingLocal = stateRef.current.present.calendars.find(
         (c) => c.isShared && c.inviteCode?.toUpperCase() === cleanCode
       );
       if (existingLocal) {
-        showToast(`您已在共享日曆「${existingLocal.name}」中`, { icon: 'users' });
-        return { success: true, calendar: existingLocal };
+        const isOwner = existingLocal.ownerId === member.uid;
+        showToast(
+          isOwner
+            ? `您已是共享日曆「${existingLocal.name}」的擁有者`
+            : `您已在共享日曆「${existingLocal.name}」中`,
+          { icon: 'users' }
+        );
+        return { success: true, calendar: existingLocal, alreadyOwner: isOwner };
       }
 
-      const notFoundMsg = `邀請碼「${cleanCode}」不存在，請確認邀請碼是否正確。`;
-      showToast(notFoundMsg, { icon: 'circle-alert' });
-      return { success: false, error: notFoundMsg };
+      const displayName = member.displayName || '協作成員';
+      const remote = await joinSharedCalendarRemote(cleanCode, displayName, undefined, member.uid);
+      if (remote.mode !== 'cloud') {
+        const offlineMsg = '目前無法連線至雲端共享服務，請確認網路連線後再試。';
+        showToast(offlineMsg, { icon: 'wifi-off' });
+        return { success: false, error: offlineMsg };
+      }
+
+      if (remote.error || !remote.calendar) {
+        const errMsg =
+          remote.error || `邀請碼「${cleanCode}」不存在或已過期，請確認後再試。`;
+        showToast(errMsg, { icon: 'circle-alert' });
+        return { success: false, error: errMsg };
+      }
+
+      const joinedCal = remote.calendar;
+      const prev = stateRef.current.present;
+      const exists = prev.calendars.some((c) => c.id === joinedCal.id);
+      const mergedCalendars = sortCalendarsForUser(
+        exists
+          ? prev.calendars.map((c) => (c.id === joinedCal.id ? joinedCal : c))
+          : [...prev.calendars, joinedCal],
+        member.uid
+      );
+
+      const mergedEventMap = new Map<string, ScheduleEvent>();
+      for (const evt of prev.events) mergedEventMap.set(evt.id, evt);
+      for (const evt of remote.events) mergedEventMap.set(evt.id, evt);
+
+      const mergedCommentMap = new Map<string, EventComment>();
+      for (const cmt of prev.comments) mergedCommentMap.set(cmt.id, cmt);
+      for (const cmt of remote.comments) mergedCommentMap.set(cmt.id, cmt);
+      const mergedComments = Array.from(mergedCommentMap.values()).sort((a, b) =>
+        a.createdAt.localeCompare(b.createdAt)
+      );
+
+      const nextSnapshot: ScheduleDataSnapshot = {
+        ...prev,
+        calendars: mergedCalendars,
+        events: Array.from(mergedEventMap.values()),
+        comments: mergedComments
+      };
+      dispatch({ type: 'REPLACE_SNAPSHOT_SILENT', snapshot: nextSnapshot });
+      persistSnapshot(nextSnapshot);
+
+      showToast(
+        remote.alreadyOwner
+          ? `您已是共享日曆「${joinedCal.name}」的擁有者`
+          : `已加入共享日曆「${joinedCal.name}」`,
+        { icon: 'users' }
+      );
+      return { success: true, calendar: joinedCal, alreadyOwner: remote.alreadyOwner };
     },
-    [commitUndoable, showToast]
+    [persistSnapshot, showToast]
   );
 
   const rotateCalendarInviteCode = useCallback(
     async (
       calendarId: string,
       validDays = 7
-    ): Promise<{ success: boolean; inviteCode?: string; error?: string }> => {
+    ): Promise<{ success: boolean; inviteCode?: string; inviteExpiresAt?: string; error?: string }> => {
       const target = stateRef.current.present.calendars.find((c) => c.id === calendarId);
       if (!target || !target.isShared) {
         return { success: false, error: '找不到指定的共享日曆' };
@@ -1850,41 +2202,116 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       }
 
       const member = stateRef.current.currentMember;
-      if (member && isValidUuid(member.uid)) {
-        const remote = await rotateSharedInviteCodeRemote(calendarId, validDays);
-        if (remote.mode === 'cloud') {
-          if (remote.error || !remote.inviteCode) {
-            const errMsg = remote.error || '輪替邀請碼失敗，請稍後再試。';
-            showToast(errMsg, { icon: 'circle-alert' });
-            return { success: false, error: errMsg };
-          }
-          updateCalendar(calendarId, {
-            inviteCode: remote.inviteCode,
-            inviteExpiresAt: remote.inviteExpiresAt
-          });
-          showToast(`已更新 8 碼共享邀請碼：${remote.inviteCode}（${validDays} 天有效）`, {
-            icon: 'refresh-cw'
-          });
-          return { success: true, inviteCode: remote.inviteCode };
-        }
+      if (!member || !isValidUuid(member.uid)) {
+        const msg = '請先登入咩創意雲端會員帳號後再輪替邀請碼';
+        showToast(msg, { icon: 'shield-check' });
+        return { success: false, error: msg };
       }
 
-      const nextCode = generateSecureInviteCode(8);
-      const nextExpiresAt = new Date(Date.now() + Math.max(1, Math.min(30, validDays)) * 86_400_000).toISOString();
-      updateCalendar(calendarId, {
-        inviteCode: nextCode,
-        inviteExpiresAt: nextExpiresAt
-      });
-      showToast(`已更新 8 碼共享邀請碼：${nextCode}（${validDays} 天有效）`, {
+      const remote = await rotateSharedInviteCodeRemote(calendarId, validDays);
+      if (remote.mode !== 'cloud' || remote.error || !remote.inviteCode) {
+        const errMsg =
+          remote.error || '目前無法連線至雲端輪替邀請碼，請確認網路連線後再試。';
+        showToast(errMsg, { icon: 'circle-alert' });
+        return { success: false, error: errMsg };
+      }
+
+      // Update local state silently — NEVER call updateCalendar (DB already updated by RPC)
+      const nowIso = new Date().toISOString();
+      const nextSnapshot: ScheduleDataSnapshot = {
+        ...stateRef.current.present,
+        calendars: stateRef.current.present.calendars.map((c) =>
+          c.id === calendarId
+            ? {
+                ...c,
+                inviteCode: remote.inviteCode,
+                inviteExpiresAt: remote.inviteExpiresAt,
+                updatedAt: nowIso
+              }
+            : c
+        )
+      };
+      dispatch({ type: 'REPLACE_SNAPSHOT_SILENT', snapshot: nextSnapshot });
+      persistSnapshot(nextSnapshot);
+      showToast(`已更新 8 碼共享邀請碼：${remote.inviteCode}（${validDays} 天有效）`, {
         icon: 'refresh-cw'
       });
-      return { success: true, inviteCode: nextCode };
+      return {
+        success: true,
+        inviteCode: remote.inviteCode,
+        inviteExpiresAt: remote.inviteExpiresAt || undefined
+      };
     },
-    [getCurrentUserRoleForCalendar, showToast, updateCalendar]
+    [getCurrentUserRoleForCalendar, persistSnapshot, showToast]
+  );
+
+  const leaveSharedCalendar = useCallback(
+    async (calendarId: string): Promise<{ success: boolean; error?: string }> => {
+      const member = stateRef.current.currentMember;
+      if (!member || !isValidUuid(member.uid)) {
+        const msg = '請先登入咩創意雲端會員帳號後再操作';
+        showToast(msg, { icon: 'shield-check' });
+        return { success: false, error: msg };
+      }
+      const target = stateRef.current.present.calendars.find((c) => c.id === calendarId);
+      if (!target || !target.isShared) {
+        return { success: false, error: '找不到指定的共享日曆' };
+      }
+      if (target.ownerId === member.uid || getCurrentUserRoleForCalendar(calendarId) === 'owner') {
+        const msg = '擁有者無法退出自己建立的共享群組，若要停用請選擇刪除群組。';
+        showToast(msg, { icon: 'lock' });
+        return { success: false, error: msg };
+      }
+
+      const res = await leaveSharedCalendarRemote(calendarId, member.uid);
+      if (!res.success) {
+        const errMsg = res.error || '退出共享日曆失敗，請稍後再試。';
+        showToast(errMsg, { icon: 'circle-alert' });
+        return { success: false, error: errMsg };
+      }
+
+      removeSharedCalendarLocally(calendarId);
+      showToast(`已退出共享日曆「${target.name}」`, { icon: 'log-out' });
+      return { success: true };
+    },
+    [getCurrentUserRoleForCalendar, removeSharedCalendarLocally, showToast]
+  );
+
+  const deleteSharedCalendar = useCallback(
+    async (calendarId: string): Promise<{ success: boolean; error?: string }> => {
+      const member = stateRef.current.currentMember;
+      if (!member || !isValidUuid(member.uid)) {
+        const msg = '請先登入咩創意雲端會員帳號後再操作';
+        showToast(msg, { icon: 'shield-check' });
+        return { success: false, error: msg };
+      }
+      const target = stateRef.current.present.calendars.find((c) => c.id === calendarId);
+      if (!target || !target.isShared) {
+        return { success: false, error: '找不到指定的共享日曆' };
+      }
+      if (target.ownerId !== member.uid || getCurrentUserRoleForCalendar(calendarId) !== 'owner') {
+        const msg = '僅共享日曆擁有者可刪除整個共享群組';
+        showToast(msg, { icon: 'lock' });
+        return { success: false, error: msg };
+      }
+
+      const res = await deleteSharedCalendarRemote(calendarId, member.uid);
+      if (!res.success) {
+        const errMsg = res.error || '刪除共享日曆失敗，請稍後再試。';
+        showToast(errMsg, { icon: 'circle-alert' });
+        return { success: false, error: errMsg };
+      }
+
+      removeSharedCalendarLocally(calendarId);
+      showToast(`已刪除共享日曆「${target.name}」`, { icon: 'trash-2' });
+      return { success: true };
+    },
+    [getCurrentUserRoleForCalendar, removeSharedCalendarLocally, showToast]
   );
 
   const updateCalendarMemberRole = useCallback(
     (calendarId: string, userId: string, role: CalendarRole) => {
+      if (role === 'owner') return;
       const target = stateRef.current.present.calendars.find((c) => c.id === calendarId);
       if (!target) return;
       if (getCurrentUserRoleForCalendar(calendarId) !== 'owner') {
@@ -1892,29 +2319,48 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const member = (target.members || []).find((m) => m.userId === userId);
-      if (!member || member.role === 'owner') return;
+      if (!member || member.role === 'owner' || member.userId === target.ownerId) return;
 
+      const nowIso = new Date().toISOString();
       const updatedMember = { ...member, role };
       const nextMembers = (target.members || []).map((m) =>
         m.userId === userId ? updatedMember : m
       );
-      updateCalendar(calendarId, { members: nextMembers });
 
-      if (isValidUuid(calendarId) && isValidUuid(userId)) {
-        enqueueCloudOps([
-          {
-            id: generateUuidV4(),
-            entity: 'calendar_members',
-            operation: 'upsert',
-            recordId: `${calendarId}::${userId}`,
-            payload: calendarMemberToRow(updatedMember),
-            queuedAt: new Date().toISOString(),
-            retryCount: 0
+      // Update members silently without triggering redundant mei_schedule_calendars upsert
+      const nextSnapshot: ScheduleDataSnapshot = {
+        ...stateRef.current.present,
+        calendars: stateRef.current.present.calendars.map((c) =>
+          c.id === calendarId ? { ...c, members: nextMembers, updatedAt: nowIso } : c
+        )
+      };
+      dispatch({ type: 'REPLACE_SNAPSHOT_SILENT', snapshot: nextSnapshot });
+      persistSnapshot(nextSnapshot);
+      showToast(
+        `已將「${member.displayName}」權限調整為${role === 'editor' ? '可編輯與留言' : '僅檢視與留言'}`,
+        { icon: 'user-check' }
+      );
+
+      const authMember = stateRef.current.currentMember;
+      if (authMember && isValidUuid(authMember.uid) && isValidUuid(calendarId) && isValidUuid(userId)) {
+        void updateSharedCalendarMemberRoleRemote(calendarId, userId, role).then((res) => {
+          if (!res.success) {
+            enqueueCloudOps([
+              {
+                id: generateUuidV4(),
+                entity: 'calendar_members',
+                operation: 'upsert',
+                recordId: `${calendarId}::${userId}`,
+                payload: calendarMemberToRow(updatedMember),
+                queuedAt: nowIso,
+                retryCount: 0
+              }
+            ]);
           }
-        ]);
+        });
       }
     },
-    [enqueueCloudOps, getCurrentUserRoleForCalendar, showToast, updateCalendar]
+    [enqueueCloudOps, getCurrentUserRoleForCalendar, persistSnapshot, showToast]
   );
 
   const removeCalendarMember = useCallback(
@@ -1935,6 +2381,12 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       if (myRole !== 'owner' && memberUserId !== activeUserId) {
         showToast('僅共享日曆擁有者可移除成員', { icon: 'lock' });
         return false;
+      }
+
+      // If a non-owner removes themselves, cleanly leave and purge the shared calendar locally
+      if (memberUserId === activeUserId && myRole !== 'owner') {
+        void leaveSharedCalendar(calendarId);
+        return true;
       }
 
       const nowIso = new Date().toISOString();
@@ -1967,7 +2419,14 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
 
       return true;
     },
-    [commitUndoable, enqueueCloudOps, getActiveUserId, getCurrentUserRoleForCalendar, showToast]
+    [
+      commitUndoable,
+      enqueueCloudOps,
+      getActiveUserId,
+      getCurrentUserRoleForCalendar,
+      leaveSharedCalendar,
+      showToast
+    ]
   );
 
   // ==========================================================================
@@ -1978,10 +2437,6 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     (eventId: string, body: string): EventComment | null => {
       const evt = stateRef.current.present.events.find((e) => e.id === eventId);
       if (!evt) return null;
-      if (getCurrentUserRoleForCalendar(evt.calendarId) === 'viewer') {
-        showToast('檢視者權限僅能閱讀留言，無法發表新留言', { icon: 'lock' });
-        return null;
-      }
       const cleanBody = sanitizeInputText(body);
       if (!cleanBody) return null;
 
@@ -2002,24 +2457,90 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       dispatch({ type: 'REPLACE_SNAPSHOT_SILENT', snapshot: nextSnapshot });
       persistSnapshot(nextSnapshot);
 
+      const authMember = stateRef.current.currentMember;
+      if (authMember && isValidUuid(authMember.uid)) {
+        void addEventCommentRemote(comment).then((res) => {
+          if (res.success) return;
+          if (res.rlsDenied) {
+            const reverted: ScheduleDataSnapshot = {
+              ...stateRef.current.present,
+              comments: stateRef.current.present.comments.filter((c) => c.id !== comment.id)
+            };
+            dispatch({ type: 'REPLACE_SNAPSHOT_SILENT', snapshot: reverted });
+            persistSnapshot(reverted);
+            showToast(
+              res.error ||
+                '雲端資料庫尚未開放檢視者留言權限，請執行最新遷移腳本後再試。',
+              { icon: 'circle-alert', durationMs: 5200 }
+            );
+            return;
+          }
+          enqueueCloudOps([
+            {
+              id: generateUuidV4(),
+              entity: 'event_comments',
+              operation: 'upsert',
+              recordId: comment.id,
+              payload: commentToRow(comment),
+              queuedAt: nowIso,
+              retryCount: 0
+            }
+          ]);
+        });
+      }
+      return comment;
+    },
+    [enqueueCloudOps, getActiveUserId, persistSnapshot, showToast]
+  );
+
+  const updateEventComment = useCallback(
+    (commentId: string, body: string): EventComment | null => {
+      const target = stateRef.current.present.comments.find((c) => c.id === commentId);
+      if (!target) return null;
+      if (target.authorId !== getActiveUserId()) {
+        showToast('僅留言作者可編輯自己的留言', { icon: 'lock' });
+        return null;
+      }
+      const cleanBody = sanitizeInputText(body);
+      if (!cleanBody) return null;
+
+      const updated: EventComment = { ...target, body: cleanBody };
+      const nextSnapshot: ScheduleDataSnapshot = {
+        ...stateRef.current.present,
+        comments: stateRef.current.present.comments.map((c) => (c.id === commentId ? updated : c))
+      };
+      dispatch({ type: 'REPLACE_SNAPSHOT_SILENT', snapshot: nextSnapshot });
+      persistSnapshot(nextSnapshot);
+
       enqueueCloudOps([
         {
           id: generateUuidV4(),
           entity: 'event_comments',
           operation: 'upsert',
-          recordId: comment.id,
-          payload: commentToRow(comment),
-          queuedAt: nowIso,
+          recordId: updated.id,
+          payload: commentToRow(updated),
+          queuedAt: new Date().toISOString(),
           retryCount: 0
         }
       ]);
-      return comment;
+      return updated;
     },
-    [enqueueCloudOps, getActiveUserId, getCurrentUserRoleForCalendar, persistSnapshot, showToast]
+    [enqueueCloudOps, getActiveUserId, persistSnapshot, showToast]
   );
 
   const deleteEventComment = useCallback(
-    (commentId: string) => {
+    (commentId: string): boolean => {
+      const target = stateRef.current.present.comments.find((c) => c.id === commentId);
+      if (!target) return false;
+      const evt = stateRef.current.present.events.find((e) => e.id === target.eventId);
+      const activeUserId = getActiveUserId();
+      const isAuthor = target.authorId === activeUserId;
+      const isCalendarOwner = evt ? getCurrentUserRoleForCalendar(evt.calendarId) === 'owner' : false;
+      if (!isAuthor && !isCalendarOwner) {
+        showToast('僅留言作者或共享日曆擁有者可刪除此留言', { icon: 'lock' });
+        return false;
+      }
+
       const nowIso = new Date().toISOString();
       const nextSnapshot: ScheduleDataSnapshot = {
         ...stateRef.current.present,
@@ -2037,8 +2558,9 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
           retryCount: 0
         }
       ]);
+      return true;
     },
-    [enqueueCloudOps, persistSnapshot]
+    [enqueueCloudOps, getActiveUserId, getCurrentUserRoleForCalendar, persistSnapshot, showToast]
   );
 
   const recordFocusSession = useCallback(
@@ -2116,18 +2638,92 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     await localStore.savePreferences(res.mergedPreferences, { broadcast: false });
     await localStore.saveSyncQueue(res.remainingQueue);
     await localStore.setLastSyncedAt(res.lastSyncedAt);
+    await localStore.setActiveOwnerId(member.uid);
+    activeOwnerIdRef.current = member.uid;
   }, [getEffectivePreferences, syncVisualThemeState]);
 
-  const setCurrentMember = useCallback((member: MemberProfile | null) => {
-    dispatch({ type: 'SET_MEMBER', member });
-    if (!member) {
-      dispatch({
-        type: 'SET_SYNC_STATE',
-        syncStatus: 'local-only',
-        syncStatusMessage: '已登出，持續使用本機離線排程'
-      });
-    }
-  }, []);
+  const handleMemberTransition = useCallback(
+    (member: MemberProfile | null) => {
+      const prevOwnerId = activeOwnerIdRef.current || stateRef.current.currentMember?.uid || 'local-guest';
+      const nextOwnerId = member?.uid || 'local-guest';
+
+      // Case 1: Signed out (UserA -> null) -> purge UserA local data, undo stack & syncQueue cleanly
+      if (!member) {
+        dispatch({ type: 'SET_MEMBER', member: null });
+        if (prevOwnerId !== 'local-guest') {
+          const curPrefs = getEffectivePreferences();
+          const cleanGuest = createCleanInitialScheduleState('local-guest');
+          const guestPrefs: UserPreferences = {
+            ...curPrefs,
+            userId: 'local-guest',
+            activeCalendarSet: 'all',
+            updatedAt: new Date().toISOString()
+          };
+          activeOwnerIdRef.current = 'local-guest';
+          dispatch({
+            type: 'RESET_FOR_OWNER',
+            snapshot: cleanGuest.snapshot,
+            preferences: guestPrefs,
+            syncStatus: 'local-only',
+            syncStatusMessage: ''
+          });
+          void localStore.resetLocalScheduleDataForOwner(
+            cleanGuest.snapshot,
+            guestPrefs,
+            'local-guest',
+            { broadcast: true }
+          );
+        } else {
+          dispatch({
+            type: 'SET_SYNC_STATE',
+            syncStatus: 'local-only',
+            syncStatusMessage: ''
+          });
+        }
+        return;
+      }
+
+      // Case 2: Switched directly between two accounts (UserA -> UserB) -> purge UserA BEFORE syncing UserB
+      if (prevOwnerId !== 'local-guest' && prevOwnerId !== nextOwnerId) {
+        const curPrefs = getEffectivePreferences();
+        const cleanNext = createCleanInitialScheduleState(nextOwnerId, member.displayName);
+        const nextPrefs: UserPreferences = {
+          ...curPrefs,
+          userId: nextOwnerId,
+          activeCalendarSet: 'all',
+          updatedAt: new Date().toISOString()
+        };
+        activeOwnerIdRef.current = nextOwnerId;
+        dispatch({
+          type: 'RESET_FOR_OWNER',
+          snapshot: cleanNext.snapshot,
+          preferences: nextPrefs,
+          syncStatus: 'syncing',
+          syncStatusMessage: '正在同步雲端排程...'
+        });
+        dispatch({ type: 'SET_MEMBER', member });
+        void localStore.resetLocalScheduleDataForOwner(
+          cleanNext.snapshot,
+          nextPrefs,
+          nextOwnerId,
+          { broadcast: true }
+        );
+        return;
+      }
+
+      // Case 3: Guest -> Member OR refreshing same member profile
+      activeOwnerIdRef.current = nextOwnerId;
+      dispatch({ type: 'SET_MEMBER', member });
+    },
+    [getEffectivePreferences]
+  );
+
+  const setCurrentMember = useCallback(
+    (member: MemberProfile | null) => {
+      handleMemberTransition(member);
+    },
+    [handleMemberTransition]
+  );
 
   const setViewMode = useCallback((viewMode: ScheduleViewMode) => {
     dispatch({ type: 'SET_VIEW_MODE', viewMode });
@@ -2189,20 +2785,69 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
+    const initialMember = stateRef.current.currentMember;
+    const initialOwnerId = initialMember?.uid || 'local-guest';
     void localStore
       .loadInitialScheduleState(
         () =>
-          createSeedScheduleData(new Date(), stateRef.current.currentMember?.uid || 'local-guest'),
-        { signal: controller.signal }
+          createCleanInitialScheduleState(
+            stateRef.current.currentMember?.uid || 'local-guest',
+            stateRef.current.currentMember?.displayName
+          ),
+        {
+          signal: controller.signal,
+          ownerId: initialOwnerId,
+          ownerDisplayName: initialMember?.displayName
+        }
       )
       .then((res) => {
         if (cancelled || controller.signal.aborted) return;
+
+        const currentUid = stateRef.current.currentMember?.uid || 'local-guest';
+        const storedOwnerId = res.activeOwnerId || 'local-guest';
+
+        // Cold-boot cross-account isolation: purge previous account's cached data immediately
+        if (storedOwnerId !== 'local-guest' && storedOwnerId !== currentUid) {
+          const cleanForCurrent = createCleanInitialScheduleState(
+            currentUid,
+            stateRef.current.currentMember?.displayName
+          );
+          const preservedPrefs: UserPreferences = {
+            ...(res.preferences || createDefaultPreferences(currentUid)),
+            userId: currentUid,
+            activeCalendarSet: 'all',
+            updatedAt: new Date().toISOString()
+          };
+          activeOwnerIdRef.current = currentUid;
+          void localStore.resetLocalScheduleDataForOwner(
+            cleanForCurrent.snapshot,
+            preservedPrefs,
+            currentUid,
+            { broadcast: false }
+          );
+          dispatch({
+            type: 'HYDRATE',
+            snapshot: cleanForCurrent.snapshot,
+            preferences: preservedPrefs,
+            syncQueue: [],
+            lastSyncedAt: null
+          });
+          if (transitionSeqRef.current === 0 && !prefsMutatedBeforeHydrateRef.current) {
+            syncVisualThemeState(preservedPrefs);
+          }
+          return;
+        }
+
+        activeOwnerIdRef.current = currentUid;
         const effectiveSnapshot = mutatedBeforeHydrateRef.current
           ? stateRef.current.present
-          : res.snapshot;
+          : {
+              ...res.snapshot,
+              calendars: sortCalendarsForUser(res.snapshot.calendars, currentUid)
+            };
         const hydratedPrefs = prefsMutatedBeforeHydrateRef.current
           ? getEffectivePreferences()
-          : res.preferences || createDefaultPreferences();
+          : res.preferences || createDefaultPreferences(currentUid);
         dispatch({
           type: 'HYDRATE',
           snapshot: effectiveSnapshot,
@@ -2352,12 +2997,12 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     }
   }, [visualTheme.colorMode]);
 
-  // Auth listener
+  // Auth listener (routes through handleMemberTransition for full sign-out & account-switch isolation)
   useEffect(() => {
     return initAuthListener((member) => {
-      dispatch({ type: 'SET_MEMBER', member });
+      handleMemberTransition(member);
     });
-  }, []);
+  }, [handleMemberTransition]);
 
   // Cloud merge & Realtime subscription when authenticated & hydrated
   useEffect(() => {
@@ -2365,6 +3010,16 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     if (!state.hydrated || !uid || !isValidUuid(uid)) return;
 
     void triggerCloudSync();
+
+    const scheduleSharedRefresh = () => {
+      if (realtimeRefreshTimerRef.current) {
+        clearTimeout(realtimeRefreshTimerRef.current);
+      }
+      realtimeRefreshTimerRef.current = setTimeout(() => {
+        realtimeRefreshTimerRef.current = null;
+        void refreshSharedCalendars();
+      }, 300);
+    };
 
     const unsubRealtime = subscribeScheduleRealtime(uid, {
       onEventUpsert: (evt) => {
@@ -2378,13 +3033,19 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       },
       onCommentDelete: (commentId) => {
         dispatch({ type: 'REMOTE_COMMENT_DELETE', commentId });
-      }
+      },
+      onCalendarChange: scheduleSharedRefresh,
+      onMemberChange: scheduleSharedRefresh
     });
 
     return () => {
+      if (realtimeRefreshTimerRef.current) {
+        clearTimeout(realtimeRefreshTimerRef.current);
+        realtimeRefreshTimerRef.current = null;
+      }
       unsubRealtime();
     };
-  }, [state.hydrated, state.currentMember?.uid, triggerCloudSync]);
+  }, [state.hydrated, state.currentMember?.uid, triggerCloudSync, refreshSharedCalendars]);
 
   // Online / Offline Recovery
   useEffect(() => {
@@ -2484,16 +3145,22 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       deleteTask,
       scheduleTaskToTimeBlock,
       createCalendar,
+      createSharedCalendar,
       updateCalendar,
       deleteCalendar,
       toggleCalendarVisibility,
       setActiveCalendarSet,
       joinSharedCalendar,
       rotateCalendarInviteCode,
+      refreshSharedCalendars,
+      leaveSharedCalendar,
+      deleteSharedCalendar,
       updateCalendarMemberRole,
       removeCalendarMember,
       getCurrentUserRoleForCalendar,
+      getDefaultWritableCalendar,
       addEventComment,
+      updateEventComment,
       deleteEventComment,
       recordFocusSession,
       updatePreferences,
@@ -2531,16 +3198,22 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       deleteTask,
       scheduleTaskToTimeBlock,
       createCalendar,
+      createSharedCalendar,
       updateCalendar,
       deleteCalendar,
       toggleCalendarVisibility,
       setActiveCalendarSet,
       joinSharedCalendar,
       rotateCalendarInviteCode,
+      refreshSharedCalendars,
+      leaveSharedCalendar,
+      deleteSharedCalendar,
       updateCalendarMemberRole,
       removeCalendarMember,
       getCurrentUserRoleForCalendar,
+      getDefaultWritableCalendar,
       addEventComment,
+      updateEventComment,
       deleteEventComment,
       recordFocusSession,
       updatePreferences,

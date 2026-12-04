@@ -22,7 +22,8 @@ export default function SmartRescheduleDrawer() {
     tasks,
     preferences,
     selectedDate,
-    applySmartProposals
+    applySmartProposals,
+    setInboxDrawerOpen
   } = useScheduleStore();
 
   const [mode, setMode] = useState<'autofill' | 'push'>('autofill');
@@ -163,42 +164,55 @@ export default function SmartRescheduleDrawer() {
 
           {mode === 'push' && (
             <div className="p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] space-y-2.5">
-              <div>
-                <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">
-                  選擇延誤或延長的行程
-                </label>
-                <select
-                  data-testid="smart-push-anchor-select"
-                  value={selectedAnchorId}
-                  onChange={(e) => setSelectedAnchorId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--surface-glass)] border border-[var(--border-subtle)] text-[var(--text-main)]"
+              {timedScheduledEvents.length === 0 ? (
+                <div
+                  data-testid="smart-push-empty-state"
+                  className="py-3 px-2 text-center space-y-1.5 text-xs text-[var(--text-muted)]"
                 >
-                  {timedScheduledEvents.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {formatShortTime(e.startAt)} — {e.title} {e.isFlexible ? '(彈性)' : '(鎖定)'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-[var(--text-muted)]">預計延誤時間：</span>
-                <div className="flex items-center gap-1">
-                  {[15, 30, 45, 60].map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setDelayMinutes(m)}
-                      className={`px-2.5 py-1 rounded-lg font-mono font-bold ${
-                        delayMinutes === m
-                          ? 'theme-accent-solid'
-                          : 'bg-[var(--surface-glass)] text-[var(--text-muted)]'
-                      }`}
-                    >
-                      +{m}m
-                    </button>
-                  ))}
+                  <LucideIcon name="clock" size={20} className="mx-auto theme-accent-text opacity-75" />
+                  <p className="font-bold text-[var(--text-main)]">目前尚無可順延之時間塊</p>
+                  <p className="text-[11px]">建立行程後即可於此模擬延誤排程與自動順延影響</p>
                 </div>
-              </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">
+                      選擇延誤或延長的行程
+                    </label>
+                    <select
+                      data-testid="smart-push-anchor-select"
+                      value={selectedAnchorId}
+                      onChange={(e) => setSelectedAnchorId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--surface-glass)] border border-[var(--border-subtle)] text-[var(--text-main)]"
+                    >
+                      {timedScheduledEvents.map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {formatShortTime(e.startAt)} — {e.title} {e.isFlexible ? '(彈性)' : '(鎖定)'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-[var(--text-muted)]">預計延誤時間：</span>
+                    <div className="flex items-center gap-1">
+                      {[15, 30, 45, 60].map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setDelayMinutes(m)}
+                          className={`px-2.5 py-1 rounded-lg font-mono font-bold ${
+                            delayMinutes === m
+                              ? 'theme-accent-solid'
+                              : 'bg-[var(--surface-glass)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          +{m}m
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -214,11 +228,42 @@ export default function SmartRescheduleDrawer() {
         {/* Proposal Diff List */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
           {proposals.length === 0 ? (
-            <div className="py-10 text-center space-y-2">
-              <LucideIcon name="circle-check" size={28} className="mx-auto text-emerald-500 opacity-75" />
-              <p className="text-sm font-bold text-[var(--text-main)]">
-                {mode === 'autofill' ? '目前沒有尚未排程的待辦事項' : '此延誤不會與後續彈性時間塊產生衝突'}
-              </p>
+            <div className="py-10 px-4 text-center space-y-3">
+              <LucideIcon
+                name={mode === 'autofill' ? 'inbox' : 'circle-check'}
+                size={28}
+                className={`mx-auto opacity-80 ${
+                  mode === 'autofill' ? 'theme-accent-text' : 'text-emerald-500'
+                }`}
+              />
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-[var(--text-main)]">
+                  {mode === 'autofill'
+                    ? '目前沒有尚未排程的待辦事項'
+                    : timedScheduledEvents.length === 0
+                      ? '尚未建立行程，無需進行順延重排'
+                      : '此延誤不會與後續彈性時間塊產生衝突'}
+                </p>
+                {mode === 'autofill' && (
+                  <p className="text-xs text-[var(--text-muted)]">
+                    先在待辦收件匣新增任務，即可交由智慧排程自動尋找合適空檔
+                  </p>
+                )}
+              </div>
+              {mode === 'autofill' && (
+                <button
+                  type="button"
+                  data-testid="smart-open-inbox-btn"
+                  onClick={() => {
+                    closeModal();
+                    setInboxDrawerOpen(true);
+                  }}
+                  className="btn-sky-secondary px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <LucideIcon name="inbox" size={14} />
+                  <span>前往待辦收件匣新增</span>
+                </button>
+              )}
             </div>
           ) : (
             proposals.map((prop) => (

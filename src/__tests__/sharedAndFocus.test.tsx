@@ -4,9 +4,39 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
-import { SEED_CAL_SHARED, SEED_EVT_SHARED_REVIEW } from '../data/seedData';
+import { atLocalTime, createCleanInitialScheduleState } from '../data/seedData';
 import { focusAudioEngine } from '../services/focusAudioEngine';
+import * as localStore from '../services/localStore';
+import { saveCurrentMember, type MemberProfile } from '../services/memberAuthService';
 import { clearOnlineMusicCacheForTests } from '../services/onlineMusicService';
+import { supabase } from '../services/supabaseClient';
+
+function makeMemberProfile(partial: {
+  uid: string;
+  displayName: string;
+  email: string;
+  authProvider?: string;
+}): MemberProfile {
+  const provider = partial.authProvider || 'email';
+  return {
+    schemaVersion: '2.0.0',
+    unionId: `union-${partial.uid}`,
+    uid: partial.uid,
+    email: partial.email,
+    displayName: partial.displayName,
+    avatarUrl: '',
+    tier: 'explorer',
+    tierLabel: '靈感探索員',
+    scopes: ['schedule:rw'],
+    authProvider: provider,
+    authProviders: [provider],
+    isPasskeyEnabled: false,
+    lastSignInAt: new Date().toISOString(),
+    connectedProjects: ['mei-schedule'],
+    hasPassword: true,
+    metadata: { has_password: true }
+  };
+}
 
 class StubAudioElement {
   public src: string;
@@ -195,38 +225,283 @@ describe('Flagship Modules: Shared Calendar & Member Removal, Focus Timer Online
     vi.unstubAllGlobals();
   });
 
-  it('supports shared calendar creation, removing non-owner members with Undo, protecting owner, and posting live comments', async () => {
+  it('supports guest cloud-login gate, cloud shared calendar creation, removing non-owner members with Undo, protecting owner, and posting live comments', async () => {
+    // 1. Guest mode shows cloud-login gate in SharedCalendarModal & opens MemberPortalModal
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument(), {
       timeout: 5000
     });
 
-    // Open Shared Calendar Modal
+    fireEvent.click(screen.getByTestId('open-shared-modal-btn'));
+    const guestModal = await screen.findByTestId('shared-calendar-modal', {}, { timeout: 5000 });
+    expect(within(guestModal).getByText('多人共享日曆與協作')).toBeInTheDocument();
+    expect(guestModal.textContent).not.toMatch(/TimeTree/i);
+    expect(within(guestModal).getByTestId('shared-auth-gate')).toBeInTheDocument();
+
+    fireEvent.click(within(guestModal).getByTestId('shared-open-member-portal-btn'));
+    expect(await screen.findByTestId('member-portal-modal', {}, { timeout: 5000 })).toBeInTheDocument();
+
+    cleanup();
+    await localStore.clearAllLocalData();
+
+    // 2. Cloud-authenticated owner with 1 real shared calendar + 1 shared event
+    const ownerUid = 'a1111111-1111-4111-8111-111111111111';
+    const editorUid = 'b2222222-2222-4222-8222-222222222222';
+    const viewerUid = 'c3333333-3333-4333-8333-333333333333';
+    const sharedCalId = 'd4444444-4444-4444-8444-444444444444';
+    const sharedEvtId = 'e5555555-5555-4555-8555-555555555555';
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    saveCurrentMember(
+      makeMemberProfile({
+        uid: ownerUid,
+        displayName: '測試擁有者',
+        email: 'owner@example.com',
+        authProvider: 'email'
+      })
+    );
+
+    const base = createCleanInitialScheduleState(ownerUid, '測試擁有者', now);
+    const sharedCal = {
+      id: sharedCalId,
+      ownerId: ownerUid,
+      name: '產品衝刺群組',
+      description: '跨部門排程討論共享日曆',
+      colorToken: 'violet' as const,
+      icon: 'users',
+      calendarSet: 'shared' as const,
+      isShared: true,
+      inviteCode: 'TEAM8822',
+      inviteExpiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      visible: true,
+      members: [
+        { calendarId: sharedCalId, userId: ownerUid, displayName: '測試擁有者', role: 'owner' as const, joinedAt: nowIso },
+        { calendarId: sharedCalId, userId: editorUid, displayName: '林小語', role: 'editor' as const, joinedAt: nowIso },
+        { calendarId: sharedCalId, userId: viewerUid, displayName: '陳宇航', role: 'viewer' as const, joinedAt: nowIso }
+      ],
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    const sharedEvt = {
+      id: sharedEvtId,
+      calendarId: sharedCalId,
+      creatorId: ownerUid,
+      title: '跨平台設計評審會',
+      notes: '檢視最新迭代進度',
+      location: '線上會議室',
+      startAt: atLocalTime(now, 0, 14, 0),
+      endAt: atLocalTime(now, 0, 15, 0),
+      allDay: false,
+      colorToken: 'violet' as const,
+      categoryTag: '共享',
+      priority: 1 as const,
+      bufferBeforeMin: 0,
+      bufferAfterMin: 0,
+      isFlexible: false,
+      status: 'scheduled' as const,
+      completedAt: null,
+      recurrenceRule: null,
+      subtasks: [],
+      reminderMinutes: [15],
+      externalUid: `mei-${sharedEvtId}@meischedule.app`,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    base.snapshot.calendars.push(sharedCal);
+    base.snapshot.events.push(sharedEvt);
+
+    await localStore.resetLocalScheduleDataForOwner(base.snapshot, base.preferences, ownerUid, {
+      broadcast: false
+    });
+
+    // Mock Supabase remote DB backed by in-memory rows for this test
+    const remoteCalendars: Record<string, unknown>[] = [
+      {
+        id: base.snapshot.calendars[0].id,
+        owner_id: ownerUid,
+        name: base.snapshot.calendars[0].name,
+        description: base.snapshot.calendars[0].description,
+        color_token: 'sky',
+        icon: 'calendar',
+        calendar_set: 'personal',
+        is_shared: false,
+        invite_code: null,
+        invite_expires_at: null,
+        created_at: nowIso,
+        updated_at: nowIso
+      },
+      {
+        id: sharedCalId,
+        owner_id: ownerUid,
+        name: sharedCal.name,
+        description: sharedCal.description,
+        color_token: 'violet',
+        icon: 'users',
+        calendar_set: 'shared',
+        is_shared: true,
+        invite_code: 'TEAM8822',
+        invite_expires_at: sharedCal.inviteExpiresAt,
+        created_at: nowIso,
+        updated_at: nowIso
+      }
+    ];
+    const remoteMembers: Record<string, unknown>[] = sharedCal.members.map((m) => ({
+      calendar_id: m.calendarId,
+      user_id: m.userId,
+      display_name: m.displayName,
+      role: m.role,
+      joined_at: m.joinedAt
+    }));
+    const remoteEvents: Record<string, unknown>[] = [
+      {
+        id: sharedEvtId,
+        calendar_id: sharedCalId,
+        creator_id: ownerUid,
+        title: sharedEvt.title,
+        notes: sharedEvt.notes,
+        location: sharedEvt.location,
+        start_at: sharedEvt.startAt,
+        end_at: sharedEvt.endAt,
+        all_day: false,
+        color_token: 'violet',
+        category_tag: '共享',
+        priority: 1,
+        buffer_before_min: 0,
+        buffer_after_min: 0,
+        is_flexible: false,
+        status: 'scheduled',
+        completed_at: null,
+        recurrence_rule: null,
+        subtasks: [],
+        reminder_minutes: [15],
+        external_uid: sharedEvt.externalUid,
+        created_at: nowIso,
+        updated_at: nowIso
+      }
+    ];
+    const remoteComments: Record<string, unknown>[] = [];
+
+    const makeQueryBuilder = (table: string) => {
+      const getRows = () => {
+        if (table === 'mei_schedule_calendars') return remoteCalendars;
+        if (table === 'mei_schedule_calendar_members') return remoteMembers;
+        if (table === 'mei_schedule_events') return remoteEvents;
+        if (table === 'mei_schedule_event_comments') return remoteComments;
+        return [];
+      };
+      const filters: Array<(r: Record<string, unknown>) => boolean> = [];
+      const applyFilters = () => getRows().filter((r) => filters.every((fn) => fn(r)));
+      const builder: Record<string, unknown> = {
+        select: () => builder,
+        eq: (col: string, val: unknown) => {
+          filters.push((r) => r[col] === val);
+          return builder;
+        },
+        in: (col: string, vals: unknown[]) => {
+          filters.push((r) => vals.includes(r[col]));
+          return builder;
+        },
+        maybeSingle: async () => ({ data: applyFilters()[0] ?? null, error: null }),
+        insert: async (payload: Record<string, unknown>) => {
+          getRows().push(payload);
+          return { data: [payload], error: null };
+        },
+        upsert: async (payload: Record<string, unknown> | Record<string, unknown>[]) => {
+          const arr = Array.isArray(payload) ? payload : [payload];
+          const rows = getRows();
+          for (const row of arr) {
+            if (table === 'mei_schedule_calendar_members') {
+              const idx = rows.findIndex(
+                (r) => r.calendar_id === row.calendar_id && r.user_id === row.user_id
+              );
+              if (idx >= 0) rows[idx] = row;
+              else rows.push(row);
+            } else if (row.id) {
+              const idx = rows.findIndex((r) => r.id === row.id);
+              if (idx >= 0) rows[idx] = row;
+              else rows.push(row);
+            }
+          }
+          return { data: arr, error: null };
+        },
+        update: (patch: Record<string, unknown>) => ({
+          eq: (c1: string, v1: unknown) => ({
+            eq: async (c2: string, v2: unknown) => {
+              for (const r of getRows()) {
+                if (r[c1] === v1 && r[c2] === v2) Object.assign(r, patch);
+              }
+              return { error: null };
+            }
+          })
+        }),
+        delete: () => ({
+          eq: (c1: string, v1: unknown) => {
+            const delBy1 = async () => {
+              const rows = getRows();
+              for (let i = rows.length - 1; i >= 0; i--) {
+                if (rows[i][c1] === v1) rows.splice(i, 1);
+              }
+              return { error: null };
+            };
+            return {
+              eq: async (c2: string, v2: unknown) => {
+                const rows = getRows();
+                for (let i = rows.length - 1; i >= 0; i--) {
+                  if (rows[i][c1] === v1 && rows[i][c2] === v2) rows.splice(i, 1);
+                }
+                return { error: null };
+              },
+              then: (resolve: (val: unknown) => void) => void delBy1().then(resolve)
+            };
+          }
+        }),
+        then: (resolve: (val: unknown) => void) => resolve({ data: applyFilters(), error: null })
+      };
+      return builder;
+    };
+
+    vi.spyOn(supabase!, 'from').mockImplementation((table: string) => makeQueryBuilder(table) as never);
+    vi.spyOn(supabase!, 'rpc').mockImplementation(((fnName: string, params?: Record<string, unknown>) =>
+      (async () => {
+        if (fnName === 'mei_schedule_join_by_invite_code') {
+          const code = String(params?.p_invite_code || '').toUpperCase();
+          const found = remoteCalendars.find(
+            (c) => c.is_shared && String(c.invite_code || '').toUpperCase() === code
+          );
+          return { data: found ? found.id : null, error: null };
+        }
+        return { data: null, error: null };
+      })()) as never);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument(), {
+      timeout: 5000
+    });
+
     fireEvent.click(screen.getByTestId('open-shared-modal-btn'));
     const sharedModal = await screen.findByTestId('shared-calendar-modal', {}, { timeout: 5000 });
 
-    // Title must NOT contain TimeTree brand label
-    expect(within(sharedModal).getByText('多人共享日曆與協作')).toBeInTheDocument();
-    expect(sharedModal.textContent).not.toMatch(/TimeTree/i);
-
-    // Seeded shared calendar starts with 3 members; owner has NO remove button, non-owner does
-    expect(screen.getByTestId(`shared-member-count-${SEED_CAL_SHARED}`)).toHaveTextContent('3 人');
-    expect(screen.queryByTestId(`remove-member-${SEED_CAL_SHARED}-local-guest`)).toBeNull();
-    const removeLinBtn = screen.getByTestId(`remove-member-${SEED_CAL_SHARED}-demo-editor-lin`);
+    // Shared calendar starts with 3 members; owner has NO remove button, non-owner does
+    await waitFor(() => {
+      expect(screen.getByTestId(`shared-member-count-${sharedCalId}`)).toHaveTextContent('3 人');
+    });
+    expect(screen.queryByTestId(`remove-member-${sharedCalId}-${ownerUid}`)).toBeNull();
+    const removeLinBtn = screen.getByTestId(`remove-member-${sharedCalId}-${editorUid}`);
     expect(removeLinBtn).toBeInTheDocument();
 
     // Remove member 林小語 -> count drops to 2 and Undo Toast restores her
     fireEvent.click(removeLinBtn);
     await waitFor(() => {
-      expect(screen.getByTestId(`shared-member-count-${SEED_CAL_SHARED}`)).toHaveTextContent('2 人');
-      expect(screen.queryByTestId(`shared-member-row-${SEED_CAL_SHARED}-demo-editor-lin`)).toBeNull();
+      expect(screen.getByTestId(`shared-member-count-${sharedCalId}`)).toHaveTextContent('2 人');
+      expect(screen.queryByTestId(`shared-member-row-${sharedCalId}-${editorUid}`)).toBeNull();
       expect(screen.getByTestId('studio-toast')).toHaveTextContent('已移除成員「林小語」');
     });
 
     fireEvent.click(screen.getByTestId('studio-toast-action-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId(`shared-member-count-${SEED_CAL_SHARED}`)).toHaveTextContent('3 人');
-      expect(screen.getByTestId(`shared-member-row-${SEED_CAL_SHARED}-demo-editor-lin`)).toBeInTheDocument();
+      expect(screen.getByTestId(`shared-member-count-${sharedCalId}`)).toHaveTextContent('3 人');
+      expect(screen.getByTestId(`shared-member-row-${sharedCalId}-${editorUid}`)).toBeInTheDocument();
     });
 
     // Entering a nonexistent 6-char invite code MUST NOT create a new shared team; must notify user instead
@@ -241,20 +516,19 @@ describe('Flagship Modules: Shared Calendar & Member Removal, Focus Timer Online
       expect(screen.getByTestId('studio-toast')).toHaveTextContent('邀請碼「ZZZZ99」不存在');
     });
     expect(within(sharedModal).getByText('已參與的共享日曆 (1)')).toBeInTheDocument();
-    expect(within(sharedModal).queryByText(/共享協作日曆/)).toBeNull();
 
-    // Entering an existing invite code notifies user they are already in it and clears error
+    // Entering own existing invite code notifies user they are already owner and clears error
     fireEvent.change(screen.getByTestId('shared-join-code-input'), {
-      target: { value: 'MEI248' }
+      target: { value: 'TEAM8822' }
     });
     fireEvent.click(screen.getByTestId('shared-join-submit-btn'));
     await waitFor(() => {
       expect(screen.queryByTestId('shared-join-error')).toBeNull();
-      expect(screen.getByTestId('studio-toast')).toHaveTextContent('您已在共享日曆「咩創協作團隊」中');
+      expect(screen.getByTestId('studio-toast')).toHaveTextContent('您已是共享日曆「產品衝刺群組」的擁有者');
     });
     expect(within(sharedModal).getByText('已參與的共享日曆 (1)')).toBeInTheDocument();
 
-    // Creating a new shared calendar ONLY happens via the dedicated "建立新的多人共享日曆" block
+    // Creating a new shared calendar awaits Supabase insert and appends the real group
     fireEvent.change(screen.getByTestId('shared-create-name-input'), {
       target: { value: '家庭週末旅遊' }
     });
@@ -264,11 +538,11 @@ describe('Flagship Modules: Shared Calendar & Member Removal, Focus Timer Online
       expect(within(sharedModal).getByText('已參與的共享日曆 (2)')).toBeInTheDocument();
     });
 
-    // Close modal and open seeded shared event detail drawer to post a comment
+    // Close modal and open shared event detail drawer to post a comment
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('shared-calendar-modal')).toBeNull());
 
-    const sharedEventCard = screen.getByTestId(`timeline-event-${SEED_EVT_SHARED_REVIEW}`);
+    const sharedEventCard = screen.getByTestId(`timeline-event-${sharedEvtId}`);
     fireEvent.click(sharedEventCard.querySelector('button.text-left')!);
     await waitFor(() => expect(screen.getByTestId('event-detail-drawer')).toBeInTheDocument(), {
       timeout: 5000
@@ -365,20 +639,31 @@ describe('Flagship Modules: Shared Calendar & Member Removal, Focus Timer Online
     ).toHaveTextContent('離線');
     expect(screen.getByTestId('focus-error-import-local-btn')).toBeInTheDocument();
 
-    // Complete focus session -> stops audio & adds 25m to Analytics Dashboard (125m -> 150m)
+    // Complete focus session -> stops audio & adds 25m to Analytics Dashboard (0m -> 25m on clean state)
     fireEvent.click(screen.getByTestId('focus-complete-record-btn'));
     await waitFor(() => expect(screen.queryByTestId('focus-timer-modal')).toBeNull());
     expect(screen.queryByTestId('focus-mini-pill')).toBeNull();
 
     fireEvent.click(screen.getByTestId('open-analytics-modal-btn'));
     await screen.findByTestId('analytics-dashboard-modal', {}, { timeout: 5000 });
-    expect(screen.getByTestId('analytics-total-focus')).toHaveTextContent('150m');
+    expect(screen.getByTestId('analytics-total-focus')).toHaveTextContent('25m');
   });
 
   it('previews Smart Auto-Fill proposals and applies them atomically with Undo support', async () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument(), {
       timeout: 5000
+    });
+
+    // Add 1 real unscheduled task inside TaskInboxDrawer (zero sample tasks on fresh boot)
+    fireEvent.click(screen.getByTestId('toggle-inbox-drawer-btn'));
+    await screen.findByTestId('task-inbox-drawer', {}, { timeout: 5000 });
+    fireEvent.change(screen.getByTestId('inbox-add-task-input'), {
+      target: { value: '整理智慧排程測試待辦' }
+    });
+    fireEvent.click(screen.getByTestId('inbox-add-task-btn'));
+    await waitFor(() => {
+      expect(screen.getByText('整理智慧排程測試待辦')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByTestId('open-smart-scheduler-btn'));

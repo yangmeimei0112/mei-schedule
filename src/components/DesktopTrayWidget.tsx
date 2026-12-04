@@ -60,8 +60,13 @@ export default function DesktopTrayWidget() {
 
       <div className="flex-1 overflow-y-auto space-y-2">
         {todayEvents.length === 0 ? (
-          <div className="bento-glass-card p-6 text-center text-xs text-[var(--text-muted)]">
-            今日目前無排程行程
+          <div
+            data-testid="tray-empty-state"
+            className="bento-glass-card p-6 text-center space-y-2"
+          >
+            <LucideIcon name="calendar-days" size={24} className="mx-auto theme-accent-text opacity-75" />
+            <p className="text-xs font-bold text-[var(--text-main)]">今日目前無排程行程</p>
+            <p className="text-[11px] text-[var(--text-muted)]">於上方快速輸入今日排程</p>
           </div>
         ) : (
           todayEvents.map((evt) => {

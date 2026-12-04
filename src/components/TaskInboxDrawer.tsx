@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { LucideIcon } from './BrandMark';
+import { LucideIcon, SquircleIconBadge } from './BrandMark';
 import { LikeBurstLayer, OdometerNumber, StrokeCheckIndicator } from './UiMomentsPrimitives';
 import { parseLocalDateKey } from '../services/recurrenceEngine';
 import { useScheduleStore } from '../store/useScheduleStore';
@@ -224,15 +224,35 @@ function TaskInboxDrawer() {
         {/* Scrollable Task List */}
         <div className="flex-1 overflow-y-auto p-3.5 space-y-2 pb-20">
           {visibleTasks.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[var(--text-muted)] space-y-1.5">
-              <LucideIcon
-                name="circle-check"
-                size={24}
-                className="mx-auto text-emerald-500 opacity-75"
-              />
-              <p className="font-semibold text-[var(--text-main)]">收件匣已全數清空</p>
-              <p className="text-[11px]">有靈感或待辦時隨時在上方記下</p>
-            </div>
+            tasks.length === 0 ? (
+              <div
+                data-testid="inbox-empty-state"
+                className="py-10 px-3 rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--surface-subtle)]/45 text-center text-xs text-[var(--text-muted)] space-y-2.5"
+              >
+                <div className="flex justify-center">
+                  <SquircleIconBadge name="inbox" size="sm" />
+                </div>
+                <div className="space-y-1">
+                  <p className="font-bold text-[var(--text-main)]">待辦收件匣目前為空</p>
+                  <p className="text-[11px] leading-relaxed">
+                    記下靈感與任務，拖入時段格或交由智慧排塊自動安排
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div
+                data-testid="inbox-all-completed-state"
+                className="py-10 px-3 text-center text-xs text-[var(--text-muted)] space-y-1.5"
+              >
+                <LucideIcon
+                  name="circle-check"
+                  size={24}
+                  className="mx-auto text-emerald-500 opacity-80"
+                />
+                <p className="font-bold text-[var(--text-main)]">太棒了，待辦已全數完成</p>
+                <p className="text-[11px]">可點擊下方「顯示已完成待辦」回顧紀錄</p>
+              </div>
+            )
           ) : (
             visibleTasks.map((task) => {
               const prioColor =

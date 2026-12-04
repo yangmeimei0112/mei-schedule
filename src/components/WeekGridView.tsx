@@ -96,7 +96,8 @@ function WeekGridView({ mode, instances }: WeekGridViewProps) {
     setSelectedDate,
     moveOrResizeEvent,
     scheduleTaskToTimeBlock,
-    createEvent
+    createEvent,
+    openModal
   } = useScheduleStore();
 
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
@@ -129,6 +130,11 @@ function WeekGridView({ mode, instances }: WeekGridViewProps) {
     () => Array.from({ length: GRID_END_HOUR - GRID_START_HOUR + 1 }, (_, i) => i + GRID_START_HOUR),
     []
   );
+
+  const visibleRangeEventCount = useMemo(() => {
+    const colKeys = new Set(dayColumns.map((c) => c.dateKey));
+    return instances.filter((inst) => colKeys.has(inst.occurrenceDate)).length;
+  }, [dayColumns, instances]);
 
   const conflictIds = useMemo(() => {
     const set = new Set<string>();
@@ -181,6 +187,29 @@ function WeekGridView({ mode, instances }: WeekGridViewProps) {
       data-testid={mode === '3day' ? 'three-day-view' : 'week-grid-view'}
       className="bento-glass-card overflow-hidden flex flex-col"
     >
+      {visibleRangeEventCount === 0 && (
+        <div
+          data-testid="week-empty-banner"
+          className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 flex items-center justify-between gap-2 flex-wrap"
+        >
+          <div className="flex items-center gap-2 min-w-0 text-xs text-[var(--text-muted)]">
+            <LucideIcon name="calendar-range" size={14} className="theme-accent-text shrink-0" />
+            <span className="leading-snug">
+              此區間目前尚無排程 — 雙擊任意時段格、使用上方自然語言快輸，或直接新增行程
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="week-empty-create-btn"
+            onClick={() => openModal('event-create')}
+            className="btn-sky-secondary px-3 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            <LucideIcon name="plus" size={12} />
+            <span>新增行程</span>
+          </button>
+        </div>
+      )}
+
       <div className="overflow-x-auto">
         <div className={mode === 'week' ? 'min-w-[740px]' : 'min-w-[300px]'}>
           {/* Column Headers */}
@@ -297,7 +326,9 @@ function WeekGridView({ mode, instances }: WeekGridViewProps) {
                             endAt: new Date(start.getTime() + preferences.defaultEventMinutes * 60_000).toISOString(),
                             isFlexible: true
                           });
-                          selectEvent(created.id, col.dateKey);
+                          if (created) {
+                            selectEvent(created.id, col.dateKey);
+                          }
                         }}
                         className={`border-b border-[var(--border-subtle)]/70 transition-colors ${
                           isOver ? 'bg-[var(--accent-soft-bg)]' : 'hover:bg-[var(--accent-soft-bg)]/35'

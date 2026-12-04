@@ -34,8 +34,9 @@ mei-schedule/
 │   ├── FILE_TAXONOMY_AND_INDEX.md         # 全站檔案分類標準與 AI 代理檢索索引（本文件）
 │   └── CROSS_PLATFORM_DEPLOY_GUIDE.md     # 五端部署、簽章打包與 Supabase 資料庫遷移手冊
 ├── supabase/
-│   ├── mei_schedule_migrations.sql        # 7 張獨立 mei_schedule_* 資料表、FORCE RLS 與 Realtime 遷移腳本
-│   └── mei_schedule_security_hardening.sql # 邀請碼速率限制/期限/CSPRNG 輪替/viewer 預設、稽核表與每小時告警檢視
+│   ├── mei_schedule_migrations.sql                  # 7 張獨立 mei_schedule_* 資料表、FORCE RLS 與 Realtime 遷移腳本
+│   ├── mei_schedule_security_hardening.sql          # 邀請碼速率限制/期限/CSPRNG 輪替/viewer 預設、稽核表與每小時告警檢視
+│   └── mei_schedule_shared_and_cleanup_migration.sql # 共享群組邀請碼升級、擁有者成員觸發器、viewer 留言 RLS 與舊範例零遺失清理遷移
 ├── electron/
 │   ├── main.ts                            # 主視窗、系統匣 (#/tray)、hardenWebContents 導覽/新窗/權限防護與原生通知
 │   └── preload.ts                         # 安全隔離 contextBridge API (window.MeiDesktop)
@@ -57,7 +58,7 @@ mei-schedule/
     ├── App.tsx                            # 全站協調器、全域鍵盤快捷鍵、#/tray 路由與 Toast 控制
     ├── types/schedule.ts                  # 全域領域模型與凍結型別合約
     ├── styles/index.css                   # 三套視覺風格 x 亮深雙模式、字體系統與四大比例 dvh 響應式樣式
-    ├── data/seedData.ts                   # 8 種語意色票、日曆組、主題資訊與動態今日示範排程
+    ├── data/seedData.ts                   # 8 種語意色票、日曆組、主題資訊、零範例潔淨初始化工廠與舊範例一次性無損清理函式
     ├── store/useScheduleStore.tsx         # 全域狀態管理、50 層原子 Undo/Redo 與離線同步佇列整合
     ├── services/                          # 核心業務與純前端演算法層
     ├── hooks/                             # 共用互動 Hook（例如行程快速移除與重複範圍決策 useEventQuickDelete.ts）
@@ -79,10 +80,10 @@ mei-schedule/
 | **五大排程視角、統一左側側欄與右側待辦翼板** | `src/components/AppSidebar.tsx`<br>`src/components/TopNavBar.tsx`<br>`src/components/TaskInboxDrawer.tsx`<br>`src/components/TimelineView.tsx`<br>`src/components/WeekGridView.tsx`<br>`src/components/MonthView.tsx`<br>`src/components/AgendaListView.tsx` | `src/__tests__/timelineAndViews.test.tsx` |
 | **行程圖塊兩段式左滑移除、重複刪除選單與桌面懸停刪除** | `src/components/SwipeableEventCard.tsx`<br>`src/components/RecurringDeleteModal.tsx`<br>`src/hooks/useEventQuickDelete.ts`<br>`src/components/AgendaListView.tsx`<br>`src/components/TimelineView.tsx`<br>`src/components/MonthView.tsx` | `src/__tests__/swipeDelete.test.tsx` |
 | **UI Moments 14 項純 GPU 微互動與動效節奏** | `src/utils/uiMomentsMotion.ts`<br>`src/components/UiMomentsPrimitives.tsx`<br>`src/styles/index.css` | `src/__tests__/uiMoments.test.tsx` |
-| **專注番茄鐘、線上輕音樂與環境音搜尋、統計與共享成員管理** | `src/services/onlineMusicService.ts`<br>`src/services/focusAudioEngine.ts`<br>`src/store/FocusSessionContext.tsx`<br>`src/components/FocusTimerModal.tsx`<br>`src/components/FocusMiniPill.tsx`<br>`src/components/AnalyticsDashboard.tsx`<br>`src/components/SharedCalendarModal.tsx`<br>`src/components/EventDetailDrawer.tsx` | `src/__tests__/onlineMusicService.test.ts`<br>`src/__tests__/focusAudioEngine.test.ts`<br>`src/__tests__/sharedAndFocus.test.tsx` |
+| **專注番茄鐘、線上輕音樂與環境音搜尋、統計與共享成員管理** | `src/services/onlineMusicService.ts`<br>`src/services/focusAudioEngine.ts`<br>`src/store/FocusSessionContext.tsx`<br>`src/components/FocusTimerModal.tsx`<br>`src/components/FocusMiniPill.tsx`<br>`src/components/AnalyticsDashboard.tsx`<br>`src/components/SharedCalendarModal.tsx`<br>`src/components/EventDetailDrawer.tsx` | `src/__tests__/onlineMusicService.test.ts`<br>`src/__tests__/focusAudioEngine.test.ts`<br>`src/__tests__/sharedAndFocus.test.tsx`<br>`src/__tests__/sharedInviteAndCleanup.test.tsx` |
 | **三套設計風格、亮深雙模式、轉場動畫、Toast 與 `dvh`** | `src/styles/index.css`<br>`src/components/AppearanceSettingsModal.tsx`<br>`src/components/StudioToast.tsx`<br>`src/components/BrandMark.tsx`<br>`src/components/AppPreloaderOverlay.tsx`<br>`src/services/preloadEngine.ts` | `src/__tests__/themeAndResponsive.test.tsx`<br>`scripts/verify-schedule.mjs` |
-| **資安防護（嚴格 CSP、CSPRNG 邀請碼輪替與速率限制、FORCE RLS、Electron 隔離與 DevSecOps）** | `vercel.json`<br>`public/boot.js`<br>`supabase/mei_schedule_security_hardening.sql`<br>`electron/main.ts`<br>`.github/workflows/security.yml`<br>`.github/dependabot.yml`<br>`.gitleaks.toml`<br>`SECURITY.md` | `src/__tests__/securityHardening.test.tsx`<br>`scripts/verify-schedule.mjs` |
-| **Supabase Cloud SSO v3.0、離線儲存與同步** | `src/services/supabaseClient.ts`<br>`src/services/memberAuthService.ts`<br>`src/services/localStore.ts`<br>`src/services/scheduleSyncService.ts`<br>`supabase/mei_schedule_migrations.sql` | `src/__tests__/authAndCrossPlatform.test.tsx` |
+| **資安防護（嚴格 CSP、CSPRNG 邀請碼輪替與速率限制、FORCE RLS、Electron 隔離與 DevSecOps）** | `vercel.json`<br>`public/boot.js`<br>`supabase/mei_schedule_security_hardening.sql`<br>`supabase/mei_schedule_shared_and_cleanup_migration.sql`<br>`electron/main.ts`<br>`.github/workflows/security.yml`<br>`.github/dependabot.yml`<br>`.gitleaks.toml`<br>`SECURITY.md` | `src/__tests__/securityHardening.test.tsx`<br>`src/__tests__/sharedInviteAndCleanup.test.tsx`<br>`scripts/verify-schedule.mjs` |
+| **Supabase Cloud SSO v3.0、離線儲存與同步** | `src/services/supabaseClient.ts`<br>`src/services/memberAuthService.ts`<br>`src/services/localStore.ts`<br>`src/services/scheduleSyncService.ts`<br>`supabase/mei_schedule_migrations.sql`<br>`supabase/mei_schedule_shared_and_cleanup_migration.sql` | `src/__tests__/authAndCrossPlatform.test.tsx`<br>`src/__tests__/sharedInviteAndCleanup.test.tsx` |
 | **Electron 桌面端、Capacitor 行動端與 CI/CD** | `electron/main.ts`<br>`electron/preload.ts`<br>`src/services/notificationBridge.ts`<br>`capacitor.config.ts`<br>`electron-builder.yml`<br>`.github/workflows/ci-and-release.yml` | `scripts/verify-schedule.mjs`<br>`npm run build:electron:check` |
 
 ---

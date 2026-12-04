@@ -3,15 +3,175 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import App from '../App';
 import {
-  SEED_CAL_SHARED,
-  SEED_EVT_DEEP_WORK,
-  SEED_EVT_SHARED_REVIEW,
-  SEED_EVT_STUDY,
-  SEED_EVT_WORKOUT,
-  createSeedScheduleData,
+  atLocalTime,
+  createCleanInitialScheduleState,
   formatLocalDate
 } from '../data/seedData';
-import { savePreferences, saveSnapshot } from '../services/localStore';
+import { resetLocalScheduleDataForOwner } from '../services/localStore';
+
+const SWIPE_CAL_SHARED = 'f1000000-0000-4000-8000-000000000004';
+const SWIPE_EVT_DEEP_WORK = 'f2000000-0000-4000-8000-000000000002';
+const SWIPE_EVT_SHARED_REVIEW = 'f2000000-0000-4000-8000-000000000003';
+const SWIPE_EVT_STUDY = 'f2000000-0000-4000-8000-000000000004';
+const SWIPE_EVT_WORKOUT = 'f2000000-0000-4000-8000-000000000005';
+
+async function seedSwipeTestFixture(now: Date = new Date(), viewerMode = false) {
+  const nowIso = now.toISOString();
+  const clean = createCleanInitialScheduleState('local-guest', undefined, now);
+  const personalCalId = clean.snapshot.calendars[0].id;
+
+  clean.snapshot.calendars.push({
+    id: SWIPE_CAL_SHARED,
+    ownerId: viewerMode ? 'remote-owner-001' : 'local-guest',
+    name: '測試共享專案群組',
+    description: '滑動刪除與檢視者權限驗證',
+    colorToken: 'violet',
+    icon: 'users',
+    calendarSet: 'shared',
+    isShared: true,
+    inviteCode: 'SWIP7788',
+    inviteExpiresAt: null,
+    visible: true,
+    members: viewerMode
+      ? [
+          {
+            calendarId: SWIPE_CAL_SHARED,
+            userId: 'remote-owner-001',
+            displayName: '團隊管理者',
+            role: 'owner',
+            joinedAt: nowIso
+          },
+          {
+            calendarId: SWIPE_CAL_SHARED,
+            userId: 'local-guest',
+            displayName: '唯讀檢視者',
+            role: 'viewer',
+            joinedAt: nowIso
+          }
+        ]
+      : [
+          {
+            calendarId: SWIPE_CAL_SHARED,
+            userId: 'local-guest',
+            displayName: '擁有者',
+            role: 'owner',
+            joinedAt: nowIso
+          }
+        ],
+    createdAt: nowIso,
+    updatedAt: nowIso
+  });
+
+  clean.snapshot.events.push(
+    {
+      id: SWIPE_EVT_DEEP_WORK,
+      calendarId: personalCalId,
+      creatorId: 'local-guest',
+      title: '介面原型設計與時間軸打磨',
+      notes: '測試單一行程左滑刪除',
+      location: '工作室',
+      startAt: atLocalTime(now, 0, 10, 30),
+      endAt: atLocalTime(now, 0, 12, 0),
+      allDay: false,
+      colorToken: 'sky',
+      categoryTag: '工作',
+      priority: 1,
+      bufferBeforeMin: 0,
+      bufferAfterMin: 0,
+      isFlexible: true,
+      status: 'scheduled',
+      completedAt: null,
+      recurrenceRule: null,
+      subtasks: [],
+      reminderMinutes: [15],
+      externalUid: `mei-${SWIPE_EVT_DEEP_WORK}@meischedule.app`,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    },
+    {
+      id: SWIPE_EVT_SHARED_REVIEW,
+      calendarId: SWIPE_CAL_SHARED,
+      creatorId: viewerMode ? 'remote-owner-001' : 'local-guest',
+      title: '跨平台設計評審會',
+      notes: '共享行程權限測試',
+      location: '線上會議室',
+      startAt: atLocalTime(now, 0, 14, 0),
+      endAt: atLocalTime(now, 0, 15, 0),
+      allDay: false,
+      colorToken: 'violet',
+      categoryTag: '共享',
+      priority: 1,
+      bufferBeforeMin: 0,
+      bufferAfterMin: 0,
+      isFlexible: false,
+      status: 'scheduled',
+      completedAt: null,
+      recurrenceRule: null,
+      subtasks: [],
+      reminderMinutes: [15],
+      externalUid: `mei-${SWIPE_EVT_SHARED_REVIEW}@meischedule.app`,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    },
+    {
+      id: SWIPE_EVT_STUDY,
+      calendarId: personalCalId,
+      creatorId: 'local-guest',
+      title: '系統架構閱讀與筆記整理',
+      notes: '深滑直接刪除與復原驗證',
+      location: '書房',
+      startAt: atLocalTime(now, 0, 15, 30),
+      endAt: atLocalTime(now, 0, 16, 30),
+      allDay: false,
+      colorToken: 'amber',
+      categoryTag: '學習',
+      priority: 2,
+      bufferBeforeMin: 0,
+      bufferAfterMin: 0,
+      isFlexible: true,
+      status: 'scheduled',
+      completedAt: null,
+      recurrenceRule: null,
+      subtasks: [],
+      reminderMinutes: [10],
+      externalUid: `mei-${SWIPE_EVT_STUDY}@meischedule.app`,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    },
+    {
+      id: SWIPE_EVT_WORKOUT,
+      calendarId: personalCalId,
+      creatorId: 'local-guest',
+      title: '傍晚核心伸展與慢跑',
+      notes: '每兩日重複行程刪除範圍測試',
+      location: '河濱步道',
+      startAt: atLocalTime(now, 0, 18, 30),
+      endAt: atLocalTime(now, 0, 19, 30),
+      allDay: false,
+      colorToken: 'emerald',
+      categoryTag: '個人',
+      priority: 3,
+      bufferBeforeMin: 0,
+      bufferAfterMin: 0,
+      isFlexible: true,
+      status: 'scheduled',
+      completedAt: null,
+      recurrenceRule: {
+        freq: 'every_n_days',
+        interval: 2
+      },
+      subtasks: [],
+      reminderMinutes: [15],
+      externalUid: `mei-${SWIPE_EVT_WORKOUT}@meischedule.app`,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    }
+  );
+
+  await resetLocalScheduleDataForOwner(clean.snapshot, clean.preferences, 'local-guest', {
+    broadcast: false
+  });
+}
 
 function swipeElement(
   el: HTMLElement,
@@ -39,15 +199,17 @@ function swipeElement(
 
 describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover & Viewer Guard', () => {
   it('AgendaListView: supports light swipe reveal, single-card exclusivity, vertical scroll protection, tap-to-close, and delete + Undo', async () => {
-    const todayKey = formatLocalDate(new Date());
+    const now = new Date();
+    const todayKey = formatLocalDate(now);
+    await seedSwipeTestFixture(now);
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_DEEP_WORK}`)).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('view-tab-agenda'));
     await waitFor(() => expect(screen.getByTestId('agenda-list-view')).toBeInTheDocument());
 
-    const deepWorkCard = screen.getByTestId(`swipe-card-agenda-${SEED_EVT_DEEP_WORK}-${todayKey}`);
-    const studyCard = screen.getByTestId(`swipe-card-agenda-${SEED_EVT_STUDY}-${todayKey}`);
+    const deepWorkCard = screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_DEEP_WORK}-${todayKey}`);
+    const studyCard = screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`);
 
     expect(deepWorkCard).toHaveAttribute('data-swipe-state', 'closed');
 
@@ -64,9 +226,8 @@ describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover
     expect(studyCard).toHaveAttribute('data-swipe-state', 'revealed');
     expect(deepWorkCard).toHaveAttribute('data-swipe-state', 'closed');
 
-    // Tapping revealed foreground body snaps it closed without opening EventDetailDrawer
+    // Tapping Escape snaps it closed without opening EventDetailDrawer
     const studyTitle = screen.getByText('系統架構閱讀與筆記整理');
-    // Move past 280ms post-swipe click guard by clicking outside via Escape first or waiting
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(studyCard).toHaveAttribute('data-swipe-state', 'closed');
     expect(screen.queryByTestId('event-detail-drawer')).toBeNull();
@@ -75,61 +236,61 @@ describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover
     // Reveal again and tap the rose-red delete pill -> deletes single event + shows Undo Toast
     swipeElement(deepWorkCard, { startX: 260, endX: 190 });
     expect(deepWorkCard).toHaveAttribute('data-swipe-state', 'revealed');
-    fireEvent.click(screen.getByTestId(`swipe-delete-btn-agenda-${SEED_EVT_DEEP_WORK}-${todayKey}`));
+    fireEvent.click(screen.getByTestId(`swipe-delete-btn-agenda-${SWIPE_EVT_DEEP_WORK}-${todayKey}`));
 
     await waitFor(() => {
-      expect(screen.queryByTestId(`swipe-card-agenda-${SEED_EVT_DEEP_WORK}-${todayKey}`)).toBeNull();
+      expect(screen.queryByTestId(`swipe-card-agenda-${SWIPE_EVT_DEEP_WORK}-${todayKey}`)).toBeNull();
       expect(screen.getByTestId('studio-toast')).toHaveTextContent('介面原型設計與時間軸打磨');
     });
 
     // Undo restores the deleted event cleanly
     fireEvent.click(screen.getByTestId('studio-toast-action-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId(`swipe-card-agenda-${SEED_EVT_DEEP_WORK}-${todayKey}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_DEEP_WORK}-${todayKey}`)).toBeInTheDocument();
     });
   });
 
   it('AgendaListView: deep swipe past 65% arms and deletes single event on release with working Undo', async () => {
-    const todayKey = formatLocalDate(new Date());
+    const now = new Date();
+    const todayKey = formatLocalDate(now);
+    await seedSwipeTestFixture(now);
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_STUDY}`)).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('view-tab-agenda'));
     await waitFor(() => expect(screen.getByTestId('agenda-list-view')).toBeInTheDocument());
 
-    const studyCard = screen.getByTestId(`swipe-card-agenda-${SEED_EVT_STUDY}-${todayKey}`);
-    // Drag past 65% of fallback 320px card width (208px) -> armed state before release
+    const studyCard = screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`);
     swipeElement(studyCard, { startX: 300, endX: 50, release: false });
     expect(studyCard).toHaveAttribute('data-swipe-state', 'armed');
-    expect(screen.getByTestId(`swipe-delete-btn-agenda-${SEED_EVT_STUDY}-${todayKey}`)).toHaveTextContent('放開移除');
+    expect(screen.getByTestId(`swipe-delete-btn-agenda-${SWIPE_EVT_STUDY}-${todayKey}`)).toHaveTextContent('放開移除');
 
-    // Release triggers immediate delete
     fireEvent.touchEnd(studyCard, { changedTouches: [{ clientX: 50, clientY: 100 }] });
 
     await waitFor(() => {
-      expect(screen.queryByTestId(`swipe-card-agenda-${SEED_EVT_STUDY}-${todayKey}`)).toBeNull();
+      expect(screen.queryByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`)).toBeNull();
       expect(screen.getByTestId('studio-toast')).toHaveTextContent('系統架構閱讀與筆記整理');
     });
 
-    // Undo restores it
     fireEvent.click(screen.getByTestId('studio-toast-action-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId(`swipe-card-agenda-${SEED_EVT_STUDY}-${todayKey}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`)).toBeInTheDocument();
     });
   });
 
   it('Recurring event swipe-delete opens RecurringDeleteModal supporting cancel, single, this_and_following, and all scopes', async () => {
     const now = new Date();
     const todayKey = formatLocalDate(now);
+    await seedSwipeTestFixture(now);
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_WORKOUT}`)).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('view-tab-agenda'));
     await waitFor(() => expect(screen.getByTestId('agenda-list-view')).toBeInTheDocument());
 
     const futureWorkoutKey = formatLocalDate(now, 2);
-    const todayWorkoutTestId = `swipe-card-agenda-${SEED_EVT_WORKOUT}-${todayKey}`;
-    const futureWorkoutTestId = `swipe-card-agenda-${SEED_EVT_WORKOUT}-${futureWorkoutKey}`;
+    const todayWorkoutTestId = `swipe-card-agenda-${SWIPE_EVT_WORKOUT}-${todayKey}`;
+    const futureWorkoutTestId = `swipe-card-agenda-${SWIPE_EVT_WORKOUT}-${futureWorkoutKey}`;
 
     expect(screen.getByTestId(todayWorkoutTestId)).toBeInTheDocument();
     expect(screen.getByTestId(futureWorkoutTestId)).toBeInTheDocument();
@@ -183,125 +344,100 @@ describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover
   });
 
   it('TimelineView & MonthView: support swipe-to-delete and desktop hover delete while preserving TimelineView HTML5 drag', async () => {
-    const todayKey = formatLocalDate(new Date());
+    const now = new Date();
+    const todayKey = formatLocalDate(now);
+    await seedSwipeTestFixture(now);
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_DEEP_WORK}`)).toBeInTheDocument());
 
     // TimelineView keeps draggable="true" intact alongside SwipeableEventCard
-    const timelineArticle = screen.getByTestId(`timeline-event-${SEED_EVT_DEEP_WORK}`);
+    const timelineArticle = screen.getByTestId(`timeline-event-${SWIPE_EVT_DEEP_WORK}`);
     expect(timelineArticle).toHaveAttribute('draggable', 'true');
 
-    const timelineSwipeCard = screen.getByTestId(`swipe-card-timeline-${SEED_EVT_DEEP_WORK}-${todayKey}`);
+    const timelineSwipeCard = screen.getByTestId(`swipe-card-timeline-${SWIPE_EVT_DEEP_WORK}-${todayKey}`);
     swipeElement(timelineSwipeCard, { startX: 260, endX: 190 });
     expect(timelineSwipeCard).toHaveAttribute('data-swipe-state', 'revealed');
 
-    // Clicking revealed rose-red delete pill in TimelineView deletes immediately + Undo restores
-    fireEvent.click(screen.getByTestId(`swipe-delete-btn-timeline-${SEED_EVT_DEEP_WORK}-${todayKey}`));
+    fireEvent.click(screen.getByTestId(`swipe-delete-btn-timeline-${SWIPE_EVT_DEEP_WORK}-${todayKey}`));
     await waitFor(() => {
-      expect(screen.queryByTestId(`timeline-event-${SEED_EVT_DEEP_WORK}`)).toBeNull();
+      expect(screen.queryByTestId(`timeline-event-${SWIPE_EVT_DEEP_WORK}`)).toBeNull();
     });
     fireEvent.click(screen.getByTestId('studio-toast-action-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId(`timeline-event-${SEED_EVT_DEEP_WORK}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_DEEP_WORK}`)).toBeInTheDocument();
     });
 
     // Desktop hover delete button works on an unswiped TimelineView card
-    fireEvent.click(screen.getByTestId(`desktop-delete-timeline-${SEED_EVT_STUDY}-${todayKey}`));
+    fireEvent.click(screen.getByTestId(`desktop-delete-timeline-${SWIPE_EVT_STUDY}-${todayKey}`));
     await waitFor(() => {
-      expect(screen.queryByTestId(`timeline-event-${SEED_EVT_STUDY}`)).toBeNull();
+      expect(screen.queryByTestId(`timeline-event-${SWIPE_EVT_STUDY}`)).toBeNull();
     });
     fireEvent.click(screen.getByTestId('studio-toast-action-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId(`timeline-event-${SEED_EVT_STUDY}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_STUDY}`)).toBeInTheDocument();
     });
 
     // Switch to MonthView and swipe-delete from the selected-day card strip below the grid
     fireEvent.click(screen.getByTestId('view-tab-month'));
     await waitFor(() => expect(screen.getByTestId('month-view')).toBeInTheDocument());
 
-    const monthSwipeCard = screen.getByTestId(`swipe-card-month-${SEED_EVT_DEEP_WORK}-${todayKey}`);
+    const monthSwipeCard = screen.getByTestId(`swipe-card-month-${SWIPE_EVT_DEEP_WORK}-${todayKey}`);
     swipeElement(monthSwipeCard, { startX: 260, endX: 190 });
     expect(monthSwipeCard).toHaveAttribute('data-swipe-state', 'revealed');
-    fireEvent.click(screen.getByTestId(`swipe-delete-btn-month-${SEED_EVT_DEEP_WORK}-${todayKey}`));
+    fireEvent.click(screen.getByTestId(`swipe-delete-btn-month-${SWIPE_EVT_DEEP_WORK}-${todayKey}`));
 
     await waitFor(() => {
-      expect(screen.queryByTestId(`swipe-card-month-${SEED_EVT_DEEP_WORK}-${todayKey}`)).toBeNull();
+      expect(screen.queryByTestId(`swipe-card-month-${SWIPE_EVT_DEEP_WORK}-${todayKey}`)).toBeNull();
     });
 
     // Desktop hover delete button works on MonthView
-    fireEvent.click(screen.getByTestId(`desktop-delete-month-${SEED_EVT_STUDY}-${todayKey}`));
+    fireEvent.click(screen.getByTestId(`desktop-delete-month-${SWIPE_EVT_STUDY}-${todayKey}`));
     await waitFor(() => {
-      expect(screen.queryByTestId(`swipe-card-month-${SEED_EVT_STUDY}-${todayKey}`)).toBeNull();
+      expect(screen.queryByTestId(`swipe-card-month-${SWIPE_EVT_STUDY}-${todayKey}`)).toBeNull();
     });
   });
 
   it('disables swipe-to-delete and hides desktop delete button for read-only shared calendar viewer role', async () => {
     const now = new Date();
     const todayKey = formatLocalDate(now);
-    const { snapshot, preferences } = createSeedScheduleData(now, 'local-guest');
-    snapshot.calendars = snapshot.calendars.map((cal) =>
-      cal.id === SEED_CAL_SHARED
-        ? {
-            ...cal,
-            ownerId: 'remote-owner-001',
-            members: [
-              {
-                calendarId: SEED_CAL_SHARED,
-                userId: 'remote-owner-001',
-                displayName: '團隊管理者',
-                role: 'owner',
-                joinedAt: cal.createdAt
-              },
-              {
-                calendarId: SEED_CAL_SHARED,
-                userId: 'local-guest',
-                displayName: '唯讀檢視者',
-                role: 'viewer',
-                joinedAt: cal.createdAt
-              }
-            ]
-          }
-        : cal
-    );
-    await saveSnapshot(snapshot, { broadcast: false });
-    await savePreferences(preferences, { broadcast: false });
+    await seedSwipeTestFixture(now, true);
 
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_SHARED_REVIEW}`)).toBeInTheDocument());
 
     // TimelineView: viewer event cannot swipe-delete and has no delete pill or hover delete button
     await waitFor(
       () => {
-        expect(screen.queryByTestId(`swipe-delete-btn-timeline-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
-        expect(screen.queryByTestId(`desktop-delete-timeline-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
+        expect(screen.queryByTestId(`swipe-delete-btn-timeline-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
+        expect(screen.queryByTestId(`desktop-delete-timeline-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
       },
       { timeout: 4000 }
     );
-    const timelineSharedCard = screen.getByTestId(`swipe-card-timeline-${SEED_EVT_SHARED_REVIEW}-${todayKey}`);
+    const timelineSharedCard = screen.getByTestId(`swipe-card-timeline-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`);
 
     swipeElement(timelineSharedCard, { startX: 300, endX: 40 });
     expect(timelineSharedCard).toHaveAttribute('data-swipe-state', 'closed');
-    expect(screen.getByTestId(`timeline-event-${SEED_EVT_SHARED_REVIEW}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_SHARED_REVIEW}`)).toBeInTheDocument();
 
     // AgendaListView: viewer event also strictly protected
     fireEvent.click(screen.getByTestId('view-tab-agenda'));
     await waitFor(() => expect(screen.getByTestId('agenda-list-view')).toBeInTheDocument());
 
-    const agendaSharedCard = screen.getByTestId(`swipe-card-agenda-${SEED_EVT_SHARED_REVIEW}-${todayKey}`);
-    expect(screen.queryByTestId(`swipe-delete-btn-agenda-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
-    expect(screen.queryByTestId(`desktop-delete-agenda-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
+    const agendaSharedCard = screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`);
+    expect(screen.queryByTestId(`swipe-delete-btn-agenda-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
+    expect(screen.queryByTestId(`desktop-delete-agenda-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
 
     swipeElement(agendaSharedCard, { startX: 300, endX: 40 });
     expect(agendaSharedCard).toHaveAttribute('data-swipe-state', 'closed');
-    expect(screen.getByTestId(`swipe-card-agenda-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`)).toBeInTheDocument();
 
     // MonthView: viewer event also strictly protected
     fireEvent.click(screen.getByTestId('view-tab-month'));
     await waitFor(() => expect(screen.getByTestId('month-view')).toBeInTheDocument());
 
-    const monthSharedCard = screen.getByTestId(`swipe-card-month-${SEED_EVT_SHARED_REVIEW}-${todayKey}`);
-    expect(screen.queryByTestId(`swipe-delete-btn-month-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
-    expect(screen.queryByTestId(`desktop-delete-month-${SEED_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
+    const monthSharedCard = screen.getByTestId(`swipe-card-month-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`);
+    expect(screen.queryByTestId(`swipe-delete-btn-month-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
+    expect(screen.queryByTestId(`desktop-delete-month-${SWIPE_EVT_SHARED_REVIEW}-${todayKey}`)).toBeNull();
 
     swipeElement(monthSharedCard, { startX: 300, endX: 40 });
     expect(monthSharedCard).toHaveAttribute('data-swipe-state', 'closed');

@@ -98,6 +98,7 @@ DECLARE
   v_uid UUID := auth.uid();
   v_code VARCHAR(12);
   v_calendar_id UUID;
+  v_owner_id UUID;
   v_recent_failures INT;
 BEGIN
   IF v_uid IS NULL THEN
@@ -122,7 +123,8 @@ BEGIN
     RETURN NULL;
   END IF;
 
-  SELECT c.id INTO v_calendar_id
+  SELECT c.id, c.owner_id
+    INTO v_calendar_id, v_owner_id
     FROM public.mei_schedule_calendars c
    WHERE c.is_shared = true
      AND UPPER(c.invite_code) = v_code
@@ -132,6 +134,22 @@ BEGIN
   IF v_calendar_id IS NULL THEN
     INSERT INTO public.mei_schedule_invite_attempts (user_id, success) VALUES (v_uid, false);
     RETURN NULL;
+  END IF;
+
+  -- 擁有者誤輸自己邀請碼時絕不降權為 viewer，並自癒補齊 owner 成員列
+  IF v_owner_id = v_uid THEN
+    INSERT INTO public.mei_schedule_calendar_members (calendar_id, user_id, display_name, role, joined_at)
+    VALUES (
+      v_calendar_id,
+      v_uid,
+      LEFT(COALESCE(NULLIF(TRIM(p_display_name), ''), '擁有者'), 40),
+      'owner',
+      clock_timestamp()
+    )
+    ON CONFLICT (calendar_id, user_id) DO UPDATE
+      SET role = 'owner',
+          display_name = EXCLUDED.display_name;
+    RETURN v_calendar_id;
   END IF;
 
   INSERT INTO public.mei_schedule_invite_attempts (user_id, success) VALUES (v_uid, true);
@@ -210,12 +228,12 @@ CREATE TRIGGER trg_mei_security_audit_members
 CREATE OR REPLACE VIEW public.mei_security_alerts_last_hour AS
   SELECT 'R4_invite_bruteforce' AS rule_id, user_id::text AS subject, count(*) AS hits
     FROM public.mei_schedule_invite_attempts
-   WHERE success = false AND attempted_at > now() - interval '1 hour'
+   WHERE success = false AND attempted_at > clock_timestamp() - interval '1 hour'
    GROUP BY user_id HAVING count(*) >= 5
   UNION ALL
   SELECT 'R5_mass_join' AS rule_id, target_id AS subject, count(*) AS hits
     FROM public.mei_security_audit_log
-   WHERE event_type = 'member_joined' AND occurred_at > now() - interval '1 hour'
+   WHERE event_type = 'member_joined' AND occurred_at > clock_timestamp() - interval '1 hour'
    GROUP BY target_id HAVING count(*) >= 10;
 
 REVOKE ALL ON public.mei_security_alerts_last_hour FROM PUBLIC, anon, authenticated;

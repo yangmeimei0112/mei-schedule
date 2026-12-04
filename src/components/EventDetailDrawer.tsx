@@ -43,6 +43,7 @@ const WEEKDAY_BUTTONS = [
 
 export default function EventDetailDrawer() {
   const {
+    currentMember,
     events,
     calendars,
     comments,
@@ -57,10 +58,12 @@ export default function EventDetailDrawer() {
     deleteEvent,
     replaceEventsAtomic,
     addEventComment,
+    updateEventComment,
     deleteEventComment,
     completeEventEarly,
     setSelectedDate,
     getCurrentUserRoleForCalendar,
+    getDefaultWritableCalendar,
     openModal,
     closeModal
   } = useScheduleStore();
@@ -79,8 +82,14 @@ export default function EventDetailDrawer() {
       const setMatch = writable.find((c) => c.calendarSet === activeSet && c.visible !== false);
       if (setMatch) return setMatch;
     }
-    return writable.find((c) => c.visible !== false) || writable[0] || calendars[0] || null;
-  }, [calendars, getCurrentUserRoleForCalendar, preferences.activeCalendarSet]);
+    return (
+      getDefaultWritableCalendar() ||
+      writable.find((c) => c.visible !== false) ||
+      writable[0] ||
+      calendars[0] ||
+      null
+    );
+  }, [calendars, getCurrentUserRoleForCalendar, getDefaultWritableCalendar, preferences.activeCalendarSet]);
 
   const defaultCreateCalendarRef = useRef(defaultCreateCalendar);
   defaultCreateCalendarRef.current = defaultCreateCalendar;
@@ -121,6 +130,8 @@ export default function EventDetailDrawer() {
 
   // Comments state (Shared live thread)
   const [commentInput, setCommentInput] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentBody, setEditingCommentBody] = useState('');
 
   const handleClose = useCallback(() => {
     if (isCreateMode) {
@@ -200,6 +211,7 @@ export default function EventDetailDrawer() {
 
   if (!event && !isCreateMode) return null;
 
+  const activeUserId = currentMember?.uid || 'local-guest';
   const userRole = event ? getCurrentUserRoleForCalendar(event.calendarId) : 'owner';
   const isViewerOnly = !isCreateMode && userRole === 'viewer';
   const eventComments = event ? comments.filter((c) => c.eventId === event.id) : [];
@@ -441,7 +453,7 @@ export default function EventDetailDrawer() {
               }`}
             />
             <h2 className="text-base font-extrabold text-[var(--text-main)] truncate">
-              {isCreateMode ? '新增行程' : isViewerOnly ? '檢視共享行程（唯讀）' : '編輯行程與討論'}
+              {isCreateMode ? '新增行程' : isViewerOnly ? '檢視共享行程（可留言討論）' : '編輯行程與討論'}
             </h2>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -471,6 +483,21 @@ export default function EventDetailDrawer() {
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          {isViewerOnly && (
+            <div
+              data-testid="event-viewer-banner"
+              className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-2xl theme-accent-soft border text-xs leading-relaxed"
+            >
+              <div className="flex items-center gap-1 mt-0.5 shrink-0">
+                <LucideIcon name="eye" size={14} />
+                <LucideIcon name="message-square" size={13} />
+              </div>
+              <span>
+                您在此共享日曆為檢視者權限：行程內容唯讀，但可於下方即時留言串參與討論（如需編輯權限請聯繫擁有者調整）。
+              </span>
+            </div>
+          )}
+
           <form id="event-detail-form" onSubmit={handleSave} className="space-y-4">
             {/* Title */}
             <div>
@@ -954,39 +981,103 @@ export default function EventDetailDrawer() {
                 {eventComments.length === 0 ? (
                   <p className="text-xs text-[var(--text-muted)]">尚無留言，發起這筆行程的討論吧。</p>
                 ) : (
-                  eventComments.map((c) => (
-                    <div
-                      key={c.id}
-                      data-testid={`event-comment-${c.id}`}
-                      className="p-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-extrabold theme-accent-deep">
-                          {c.authorName}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                            {new Date(c.createdAt).toLocaleTimeString('zh-TW', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              hour12: false
-                            })}
+                  eventComments.map((c) => {
+                    const isCommentAuthor = c.authorId === activeUserId;
+                    const canDeleteComment = isCommentAuthor || userRole === 'owner';
+                    const isEditingThis = editingCommentId === c.id;
+                    return (
+                      <div
+                        key={c.id}
+                        data-testid={`event-comment-${c.id}`}
+                        className="p-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-extrabold theme-accent-deep">
+                            {c.authorName}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => deleteEventComment(c.id)}
-                            aria-label="刪除留言"
-                            className="text-[var(--text-muted)] hover:text-rose-500"
-                          >
-                            <LucideIcon name="trash-2" size={11} />
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                              {new Date(c.createdAt).toLocaleTimeString('zh-TW', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: false
+                              })}
+                            </span>
+                            {isCommentAuthor && !isEditingThis && (
+                              <button
+                                type="button"
+                                data-testid={`edit-comment-${c.id}`}
+                                onClick={() => {
+                                  setEditingCommentId(c.id);
+                                  setEditingCommentBody(c.body);
+                                }}
+                                aria-label="編輯留言"
+                                className="text-[var(--text-muted)] hover:text-[var(--accent-deep)] transition-colors"
+                              >
+                                <LucideIcon name="pencil" size={11} />
+                              </button>
+                            )}
+                            {canDeleteComment && (
+                              <button
+                                type="button"
+                                data-testid={`delete-comment-${c.id}`}
+                                onClick={() => {
+                                  if (isEditingThis) {
+                                    setEditingCommentId(null);
+                                    setEditingCommentBody('');
+                                  }
+                                  deleteEventComment(c.id);
+                                }}
+                                aria-label="刪除留言"
+                                className="text-[var(--text-muted)] hover:text-rose-500 transition-colors"
+                              >
+                                <LucideIcon name="trash-2" size={11} />
+                              </button>
+                            )}
+                          </div>
                         </div>
+                        {isEditingThis ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              data-testid={`edit-comment-input-${c.id}`}
+                              value={editingCommentBody}
+                              onChange={(e) => setEditingCommentBody(e.target.value)}
+                              className="flex-1 px-2.5 py-1 rounded-lg text-xs bg-[var(--surface-glass)] border border-[var(--border-subtle)] text-[var(--text-main)]"
+                            />
+                            <button
+                              type="button"
+                              data-testid={`save-comment-edit-${c.id}`}
+                              onClick={() => {
+                                if (editingCommentBody.trim()) {
+                                  updateEventComment(c.id, editingCommentBody.trim());
+                                }
+                                setEditingCommentId(null);
+                                setEditingCommentBody('');
+                              }}
+                              className="btn-sky-primary px-2 py-1 rounded-lg text-[11px] font-bold"
+                            >
+                              儲存
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCommentId(null);
+                                setEditingCommentBody('');
+                              }}
+                              className="btn-sky-secondary px-2 py-1 rounded-lg text-[11px] font-bold"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-[var(--text-main)] leading-relaxed break-words">
+                            {c.body}
+                          </p>
+                        )}
                       </div>
-                      <p className="text-xs text-[var(--text-main)] leading-relaxed break-words">
-                        {c.body}
-                      </p>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
 

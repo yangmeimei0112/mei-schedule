@@ -7,7 +7,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { IDBFactory } from 'fake-indexeddb';
 import App, { extractAndCleanOAuthUrlError } from '../App';
 import MemberPortalModal from '../components/MemberPortalModal';
-import { SEED_CAL_SHARED, createSeedScheduleData } from '../data/seedData';
+import {
+  atLocalTime,
+  createCleanInitialScheduleState,
+  createSeedScheduleData
+} from '../data/seedData';
 import * as localStore from '../services/localStore';
 import {
   addPasswordToCurrentMember,
@@ -35,6 +39,81 @@ import {
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const EMOJI_REGEX = /[\u{1F300}-\u{1FAFF}\u{2300}-\u{23FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u;
+const TEST_SHARED_CAL_ID = 'd1000000-0000-4000-8000-000000000004';
+
+function createNonEmptyPersistenceFixture(ownerId = 'local-guest') {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const clean = createCleanInitialScheduleState(ownerId, '測試使用者', now);
+  const personalCalId = clean.snapshot.calendars[0].id;
+  clean.snapshot.calendars.push({
+    id: TEST_SHARED_CAL_ID,
+    ownerId,
+    name: '測試共享日曆',
+    description: '用於持久化與競態測試',
+    colorToken: 'violet',
+    icon: 'users',
+    calendarSet: 'shared',
+    isShared: true,
+    inviteCode: 'TEST7788',
+    inviteExpiresAt: null,
+    visible: true,
+    members: [
+      {
+        calendarId: TEST_SHARED_CAL_ID,
+        userId: ownerId,
+        displayName: '測試使用者',
+        role: 'owner',
+        joinedAt: nowIso
+      }
+    ],
+    createdAt: nowIso,
+    updatedAt: nowIso
+  });
+  clean.snapshot.events.push({
+    id: 'd2000000-0000-4000-8000-000000000001',
+    calendarId: personalCalId,
+    creatorId: ownerId,
+    title: '本機測試行程',
+    notes: '持久化驗證',
+    location: '工作室',
+    startAt: atLocalTime(now, 0, 10, 0),
+    endAt: atLocalTime(now, 0, 11, 0),
+    allDay: false,
+    colorToken: 'sky',
+    categoryTag: '工作',
+    priority: 1,
+    bufferBeforeMin: 0,
+    bufferAfterMin: 0,
+    isFlexible: true,
+    status: 'scheduled',
+    completedAt: null,
+    recurrenceRule: null,
+    subtasks: [],
+    reminderMinutes: [15],
+    externalUid: 'mei-test-persist@meischedule.app',
+    createdAt: nowIso,
+    updatedAt: nowIso
+  });
+  clean.snapshot.tasks.push({
+    id: 'd3000000-0000-4000-8000-000000000001',
+    userId: ownerId,
+    calendarId: personalCalId,
+    scheduledEventId: null,
+    title: '本機測試待辦',
+    notes: '',
+    estimatedMinutes: 30,
+    priority: 2,
+    dueDate: null,
+    categoryTag: '待辦',
+    completed: false,
+    subtasks: [],
+    sortOrder: 0,
+    createdAt: nowIso,
+    updatedAt: nowIso
+  });
+  return clean;
+}
 
 describe('M1 Auth SSO v3.0, Local-First Persistence, Undo/Redo & Isolated SQL Verification', () => {
   beforeEach(() => {
@@ -348,7 +427,7 @@ describe('M1 Auth SSO v3.0, Local-First Persistence, Undo/Redo & Isolated SQL Ve
   });
 
   it('persists Local-First data across IndexedDB -> localStorage -> in-memory fallback without throwing', async () => {
-    const seed = createSeedScheduleData(new Date(), 'local-guest');
+    const seed = createNonEmptyPersistenceFixture('local-guest');
 
     // Tier 1: IndexedDB (fake-indexeddb)
     await localStore.saveSnapshot(seed.snapshot, { broadcast: false });
@@ -397,22 +476,22 @@ describe('M1 Auth SSO v3.0, Local-First Persistence, Undo/Redo & Isolated SQL Ve
     localStore.resetLocalStoreCacheForTests();
 
     // 3. Seed a read-only viewer shared calendar in epoch #2 while epoch #1 promise is still settling
-    const viewerSeed = createSeedScheduleData(new Date(), 'local-guest');
+    const viewerSeed = createNonEmptyPersistenceFixture('local-guest');
     viewerSeed.snapshot.calendars = viewerSeed.snapshot.calendars.map((cal) =>
-      cal.id === SEED_CAL_SHARED
+      cal.id === TEST_SHARED_CAL_ID
         ? {
             ...cal,
             ownerId: 'remote-owner-001',
             members: [
               {
-                calendarId: SEED_CAL_SHARED,
+                calendarId: TEST_SHARED_CAL_ID,
                 userId: 'remote-owner-001',
                 displayName: '團隊管理者',
                 role: 'owner',
                 joinedAt: cal.createdAt
               },
               {
-                calendarId: SEED_CAL_SHARED,
+                calendarId: TEST_SHARED_CAL_ID,
                 userId: 'local-guest',
                 displayName: '唯讀檢視者',
                 role: 'viewer',
@@ -433,13 +512,13 @@ describe('M1 Auth SSO v3.0, Local-First Persistence, Undo/Redo & Isolated SQL Ve
     const hydrated = await localStore.loadInitialScheduleState(() =>
       createSeedScheduleData(new Date(), 'local-guest')
     );
-    const sharedCal = hydrated.snapshot.calendars.find((c) => c.id === SEED_CAL_SHARED);
+    const sharedCal = hydrated.snapshot.calendars.find((c) => c.id === TEST_SHARED_CAL_ID);
     expect(sharedCal?.ownerId).toBe('remote-owner-001');
     expect(sharedCal?.members?.find((m) => m.userId === 'local-guest')?.role).toBe('viewer');
   });
 
   it('serializes first-launch loadInitialScheduleState and concurrent user saveSnapshot/savePreferences without losing user edits on disk', async () => {
-    const base = createSeedScheduleData(new Date(), 'local-guest');
+    const base = createNonEmptyPersistenceFixture('local-guest');
     const userModifiedSnapshot = {
       ...base.snapshot,
       events: base.snapshot.events.map((evt, idx) =>
@@ -467,7 +546,7 @@ describe('M1 Auth SSO v3.0, Local-First Persistence, Undo/Redo & Isolated SQL Ve
   });
 
   it('re-keys local data to UUIDs, omits releasedMinutes from DB payload, and degrades gracefully on 42P01/PGRST205', async () => {
-    const seed = createSeedScheduleData(new Date(), 'local-guest');
+    const seed = createNonEmptyPersistenceFixture('local-guest');
     seed.snapshot.calendars[0].id = 'non-uuid-cal-1';
     seed.snapshot.events[0].calendarId = 'non-uuid-cal-1';
     seed.snapshot.events[0].id = 'non-uuid-evt-1';
@@ -598,7 +677,21 @@ describe('M1 Auth SSO v3.0, Local-First Persistence, Undo/Redo & Isolated SQL Ve
     expect(earlyRes.releasedMinutes).toBe(40);
     expect(storeRef.events.find((e) => e.id === latestEvt.id)?.releasedMinutes).toBe(40);
 
-    // Atomic applySmartProposals: schedules task, shifts flexible event, locks immovable event, and reverts atomically via single undo(entryId)
+    // Atomic applySmartProposals: create task + flexible scheduled event explicitly (clean zero-sample boot)
+    act(() => {
+      storeRef.createTask({
+        title: '原子智慧排程測試待辦',
+        estimatedMinutes: 45,
+        priority: 1
+      });
+      storeRef.createEvent({
+        title: '可彈性順延時間塊',
+        startAt: '2026-11-24T13:00:00.000Z',
+        endAt: '2026-11-24T14:00:00.000Z',
+        isFlexible: true
+      });
+    });
+
     const unscheduledTask = storeRef.tasks.find((t) => !t.scheduledEventId)!;
     const lockedEvt = storeRef.events.find((e) => !e.isFlexible)!;
     const flexEvt = storeRef.events.find((e) => e.isFlexible && e.status === 'scheduled')!;
@@ -714,10 +807,17 @@ describe('M1 Auth SSO v3.0, Local-First Persistence, Undo/Redo & Isolated SQL Ve
     expect(sql).toContain('SECURITY DEFINER');
     expect(sql).toContain('SET search_path = public, auth, pg_temp');
 
-    // Guarded Realtime publication registration
+    // Guarded Realtime publication registration (calendars, calendar_members, events, comments)
     expect(sql).toContain('pg_publication_tables');
+    expect(sql).toContain('ALTER PUBLICATION supabase_realtime ADD TABLE public.mei_schedule_calendars');
+    expect(sql).toContain('ALTER PUBLICATION supabase_realtime ADD TABLE public.mei_schedule_calendar_members');
     expect(sql).toContain('ALTER PUBLICATION supabase_realtime ADD TABLE public.mei_schedule_events');
     expect(sql).toContain('ALTER PUBLICATION supabase_realtime ADD TABLE public.mei_schedule_event_comments');
+    expect(sql).toContain('invite_expires_at');
+    expect(sql).toContain('REPLICA IDENTITY FULL');
+    expect(sql).toContain('mei_schedule_ensure_owner_membership');
+    expect(sql).toContain('mei_schedule_comments_insert_member');
+    expect(sql).toContain('mei_schedule_comments_update_author');
 
     // Verification & Rollback commented SQL blocks
     expect(sql).toContain('Verification SQL');

@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS public.mei_schedule_calendars (
     CHECK (calendar_set IN ('personal', 'work', 'study', 'shared')),
   is_shared BOOLEAN NOT NULL DEFAULT false,
   invite_code VARCHAR(12) UNIQUE,
+  invite_expires_at TIMESTAMPTZ DEFAULT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
@@ -65,6 +66,9 @@ CREATE TABLE IF NOT EXISTS public.mei_schedule_calendar_members (
 
 CREATE INDEX IF NOT EXISTS idx_mei_schedule_cal_members_user
   ON public.mei_schedule_calendar_members(user_id);
+
+ALTER TABLE public.mei_schedule_calendar_members
+  REPLICA IDENTITY FULL;
 
 -- 3.3 排程事件與視覺時間塊主表
 CREATE TABLE IF NOT EXISTS public.mei_schedule_events (
@@ -204,6 +208,42 @@ CREATE TRIGGER trigger_mei_schedule_user_preferences_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.mei_schedule_handle_updated_at();
 
+CREATE OR REPLACE FUNCTION public.mei_schedule_ensure_owner_membership()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, pg_temp
+AS $$
+BEGIN
+  IF NEW.is_shared = true THEN
+    INSERT INTO public.mei_schedule_calendar_members (
+      calendar_id,
+      user_id,
+      display_name,
+      role,
+      joined_at
+    )
+    VALUES (
+      NEW.id,
+      NEW.owner_id,
+      '擁有者',
+      'owner',
+      clock_timestamp()
+    )
+    ON CONFLICT (calendar_id, user_id) DO UPDATE
+      SET role = 'owner';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_mei_schedule_ensure_owner_membership ON public.mei_schedule_calendars;
+CREATE TRIGGER trg_mei_schedule_ensure_owner_membership
+  AFTER INSERT OR UPDATE OF is_shared ON public.mei_schedule_calendars
+  FOR EACH ROW
+  WHEN (NEW.is_shared = true)
+  EXECUTE FUNCTION public.mei_schedule_ensure_owner_membership();
+
 -- ============================================================================
 -- 5. SECURITY DEFINER 共享權限檢查與邀請碼加入輔助函式 (避免 RLS 遞迴)
 -- ============================================================================
@@ -288,6 +328,7 @@ DECLARE
   v_uid UUID;
   v_code VARCHAR(12);
   v_calendar_id UUID;
+  v_owner_id UUID;
 BEGIN
   v_uid := auth.uid();
   IF v_uid IS NULL THEN
@@ -295,19 +336,40 @@ BEGIN
   END IF;
 
   v_code := UPPER(TRIM(COALESCE(p_invite_code, '')));
-  IF v_code = '' THEN
-    RAISE EXCEPTION 'Invite code is required';
+  IF v_code !~ '^[A-Z0-9]{6,12}$' THEN
+    RETURN NULL;
   END IF;
 
-  SELECT c.id
-    INTO v_calendar_id
+  SELECT c.id, c.owner_id
+    INTO v_calendar_id, v_owner_id
     FROM public.mei_schedule_calendars c
    WHERE c.is_shared = true
      AND UPPER(c.invite_code) = v_code
+     AND (c.invite_expires_at IS NULL OR c.invite_expires_at > clock_timestamp())
    LIMIT 1;
 
   IF v_calendar_id IS NULL THEN
-    RAISE EXCEPTION 'Invalid or expired invite code';
+    RETURN NULL;
+  END IF;
+
+  IF v_owner_id = v_uid THEN
+    INSERT INTO public.mei_schedule_calendar_members (
+      calendar_id,
+      user_id,
+      display_name,
+      role,
+      joined_at
+    ) VALUES (
+      v_calendar_id,
+      v_uid,
+      LEFT(COALESCE(NULLIF(TRIM(p_display_name), ''), '擁有者'), 40),
+      'owner',
+      clock_timestamp()
+    )
+    ON CONFLICT (calendar_id, user_id) DO UPDATE
+      SET role = 'owner',
+          display_name = EXCLUDED.display_name;
+    RETURN v_calendar_id;
   END IF;
 
   INSERT INTO public.mei_schedule_calendar_members (
@@ -319,8 +381,8 @@ BEGIN
   ) VALUES (
     v_calendar_id,
     v_uid,
-    COALESCE(NULLIF(TRIM(p_display_name), ''), '成員'),
-    'editor',
+    LEFT(COALESCE(NULLIF(TRIM(p_display_name), ''), '成員'), 40),
+    'viewer',
     clock_timestamp()
   )
   ON CONFLICT (calendar_id, user_id) DO NOTHING;
@@ -439,6 +501,10 @@ CREATE POLICY mei_schedule_cal_members_update_owner
   )
   WITH CHECK (
     public.mei_schedule_is_calendar_member(calendar_id, ARRAY['owner'])
+    AND (
+      (user_id = auth.uid() AND role = 'owner')
+      OR (user_id <> auth.uid() AND role IN ('editor', 'viewer'))
+    )
   );
 
 DROP POLICY IF EXISTS mei_schedule_cal_members_delete_owner_or_self ON public.mei_schedule_calendar_members;
@@ -533,13 +599,28 @@ CREATE POLICY mei_schedule_comments_select_member
   );
 
 DROP POLICY IF EXISTS mei_schedule_comments_insert_editor ON public.mei_schedule_event_comments;
-CREATE POLICY mei_schedule_comments_insert_editor
+DROP POLICY IF EXISTS mei_schedule_comments_insert_member ON public.mei_schedule_event_comments;
+CREATE POLICY mei_schedule_comments_insert_member
   ON public.mei_schedule_event_comments
   FOR INSERT
   TO authenticated
   WITH CHECK (
     author_id = auth.uid()
-    AND public.mei_schedule_can_access_event(event_id, ARRAY['owner', 'editor'])
+    AND public.mei_schedule_can_access_event(event_id, ARRAY['owner', 'editor', 'viewer'])
+  );
+
+DROP POLICY IF EXISTS mei_schedule_comments_update_author ON public.mei_schedule_event_comments;
+CREATE POLICY mei_schedule_comments_update_author
+  ON public.mei_schedule_event_comments
+  FOR UPDATE
+  TO authenticated
+  USING (
+    author_id = auth.uid()
+    AND public.mei_schedule_can_access_event(event_id, ARRAY['owner', 'editor', 'viewer'])
+  )
+  WITH CHECK (
+    author_id = auth.uid()
+    AND public.mei_schedule_can_access_event(event_id, ARRAY['owner', 'editor', 'viewer'])
   );
 
 DROP POLICY IF EXISTS mei_schedule_comments_delete_author_or_owner ON public.mei_schedule_event_comments;
@@ -548,7 +629,10 @@ CREATE POLICY mei_schedule_comments_delete_author_or_owner
   FOR DELETE
   TO authenticated
   USING (
-    author_id = auth.uid()
+    (
+      author_id = auth.uid()
+      AND public.mei_schedule_can_access_event(event_id, ARRAY['owner', 'editor', 'viewer'])
+    )
     OR public.mei_schedule_can_access_event(event_id, ARRAY['owner'])
   );
 
@@ -613,12 +697,32 @@ CREATE POLICY mei_schedule_prefs_delete_own
   USING (user_id = auth.uid());
 
 -- ============================================================================
--- 7. 冪等將事件與留言資料表加入 Supabase Realtime Publication
+-- 7. 冪等將日曆、成員、事件與留言資料表加入 Supabase Realtime Publication
 -- ============================================================================
 
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = 'mei_schedule_calendars'
+    ) THEN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.mei_schedule_calendars;
+    END IF;
+
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = 'mei_schedule_calendar_members'
+    ) THEN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.mei_schedule_calendar_members;
+    END IF;
+
     IF NOT EXISTS (
       SELECT 1
       FROM pg_publication_tables
@@ -725,8 +829,26 @@ BEGIN
   ) THEN
     ALTER PUBLICATION supabase_realtime DROP TABLE public.mei_schedule_events;
   END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime'
+      AND schemaname = 'public'
+      AND tablename = 'mei_schedule_calendar_members'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime DROP TABLE public.mei_schedule_calendar_members;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime'
+      AND schemaname = 'public'
+      AND tablename = 'mei_schedule_calendars'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime DROP TABLE public.mei_schedule_calendars;
+  END IF;
 END $$;
 
+DROP TRIGGER IF EXISTS trg_mei_schedule_ensure_owner_membership ON public.mei_schedule_calendars;
 DROP TRIGGER IF EXISTS trigger_mei_schedule_user_preferences_updated_at ON public.mei_schedule_user_preferences;
 DROP TRIGGER IF EXISTS trigger_mei_schedule_tasks_updated_at ON public.mei_schedule_tasks;
 DROP TRIGGER IF EXISTS trigger_mei_schedule_events_updated_at ON public.mei_schedule_events;
@@ -740,6 +862,7 @@ DROP TABLE IF EXISTS public.mei_schedule_calendar_members CASCADE;
 DROP TABLE IF EXISTS public.mei_schedule_user_preferences CASCADE;
 DROP TABLE IF EXISTS public.mei_schedule_calendars CASCADE;
 
+DROP FUNCTION IF EXISTS public.mei_schedule_ensure_owner_membership();
 DROP FUNCTION IF EXISTS public.mei_schedule_join_by_invite_code(VARCHAR, VARCHAR);
 DROP FUNCTION IF EXISTS public.mei_schedule_can_access_event(UUID, TEXT[]);
 DROP FUNCTION IF EXISTS public.mei_schedule_is_calendar_member(UUID, TEXT[]);
