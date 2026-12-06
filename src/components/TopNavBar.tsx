@@ -116,6 +116,7 @@ function TopNavBar() {
     setViewMode,
     goToToday,
     navigateDate,
+    navigateMonth,
     setSidebarOpen,
     setInboxDrawerOpen,
     undo,
@@ -123,8 +124,7 @@ function TopNavBar() {
   } = useScheduleStore();
 
   const weekStartsOn: 0 | 1 = preferences.weekStartsOn === 0 ? 0 : 1;
-  const stepDays =
-    viewMode === 'month' ? 30 : viewMode === 'week' ? 7 : viewMode === '3day' ? 3 : 1;
+  const stepDays = viewMode === 'week' ? 7 : viewMode === '3day' ? 3 : 1;
 
   const desktopTabMarker = useElasticTabMarker(viewMode);
   const mobileTabMarker = useElasticTabMarker(viewMode);
@@ -178,7 +178,7 @@ function TopNavBar() {
             <button
               type="button"
               data-testid="nav-prev-btn"
-              onClick={() => navigateDate(-stepDays)}
+              onClick={() => (viewMode === 'month' ? navigateMonth(-1) : navigateDate(-stepDays))}
               aria-label="上一區間"
               className="min-w-[26px] min-h-[32px] sm:min-h-[28px] p-0.5 sm:p-1 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] inline-flex items-center justify-center shrink-0 transition-colors"
             >
@@ -187,7 +187,7 @@ function TopNavBar() {
             <button
               type="button"
               data-testid="nav-next-btn"
-              onClick={() => navigateDate(stepDays)}
+              onClick={() => (viewMode === 'month' ? navigateMonth(1) : navigateDate(stepDays))}
               aria-label="下一區間"
               className="min-w-[26px] min-h-[32px] sm:min-h-[28px] p-0.5 sm:p-1 rounded-lg hover:bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] inline-flex items-center justify-center shrink-0 transition-colors"
             >

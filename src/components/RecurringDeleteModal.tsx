@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { LucideIcon } from './BrandMark';
 import { COLOR_TOKEN_PALETTE } from '../data/seedData';
 import { describeRecurrenceRule } from '../services/recurrenceEngine';
@@ -39,7 +40,7 @@ function RecurringDeleteModal({
   const palette = COLOR_TOKEN_PALETTE[event.colorToken] || COLOR_TOKEN_PALETTE.sky;
   const ruleLabel = describeRecurrenceRule(event.recurrenceRule);
 
-  return (
+  const modalNode = (
     <div
       data-testid="recurring-delete-modal"
       className="um-backdrop-enter fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/50 backdrop-blur-[4px] sm:backdrop-blur-md"
@@ -164,6 +165,10 @@ function RecurringDeleteModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' && document.body
+    ? createPortal(modalNode, document.body)
+    : modalNode;
 }
 
 export default React.memo(RecurringDeleteModal);

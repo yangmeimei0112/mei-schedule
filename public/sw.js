@@ -11,12 +11,13 @@ const APP_SHELL_URLS = [
   '/pwa-maskable-512.png',
   '/sdk/mei-dock.js'
 ];
+const BUILD_PRECACHE_ASSETS = /*__MEI_BUILD_ASSETS__*/ [];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL_URLS))
+      .then((cache) => cache.addAll([...APP_SHELL_URLS, ...BUILD_PRECACHE_ASSETS]))
       .then(() => self.skipWaiting())
   );
 });
@@ -59,41 +60,47 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', clone));
           return res;
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match('/index.html', { ignoreVary: true }))
     );
     return;
   }
 
-  // Immutable hashed Vite chunks (/assets/*): Cache-First for instant revisit loads
+  // Immutable hashed Vite chunks (/assets/*): Cache-First for instant revisit & cold offline loads
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        if (cached) return cached;
-        return fetch(req).then((res) => {
-          if (res && res.status === 200) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          }
-          return res;
-        });
-      })
+      caches
+        .match(req, { ignoreVary: true })
+        .then((cached) => cached || caches.match(url.pathname, { ignoreVary: true }))
+        .then((cached) => {
+          if (cached) return cached;
+          return fetch(req).then((res) => {
+            if (res && res.status === 200) {
+              const clone = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(url.pathname, clone));
+            }
+            return res;
+          });
+        })
     );
     return;
   }
 
   // Other same-origin resources: Stale-While-Revalidate
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const networkFetch = fetch(req)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    caches
+      .match(req, { ignoreVary: true })
+      .then((cached) => cached || caches.match(url.pathname, { ignoreVary: true }))
+      .then((cached) => {
+        const networkFetch = fetch(req)
+          .then((res) => {
+            if (res && res.status === 200) {
+              const clone = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(url.pathname, clone));
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
+      })
   );
 });

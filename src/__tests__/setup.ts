@@ -15,6 +15,20 @@ function evaluateMediaQuery(query: string): boolean {
   if (q.includes('prefers-color-scheme: light')) {
     return !(typeof window !== 'undefined' && window.__TEST_PREFERS_DARK__);
   }
+  if (q.includes('prefers-reduced-motion: reduce')) {
+    return Boolean(
+      typeof window !== 'undefined' &&
+        (window as Window & { __TEST_PREFERS_REDUCED_MOTION__?: boolean })
+          .__TEST_PREFERS_REDUCED_MOTION__
+    );
+  }
+  if (q.includes('prefers-reduced-motion: no-preference')) {
+    return !(
+      typeof window !== 'undefined' &&
+      (window as Window & { __TEST_PREFERS_REDUCED_MOTION__?: boolean })
+        .__TEST_PREFERS_REDUCED_MOTION__
+    );
+  }
 
   let matched = true;
 

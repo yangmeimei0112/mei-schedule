@@ -584,6 +584,7 @@ export interface ScheduleStoreContextValue {
   setSelectedDate: (dateStr: string) => void;
   goToToday: () => void;
   navigateDate: (deltaDays: number) => void;
+  navigateMonth: (deltaMonths: number) => void;
   selectEvent: (eventId: string | null, instanceDate?: string | null) => void;
   setSearchQuery: (q: string) => void;
   setSidebarOpen: (open: boolean) => void;
@@ -2750,6 +2751,22 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'SET_SELECTED_DATE', date: formatLocalDate(base, deltaDays) });
   }, []);
 
+  const navigateMonth = useCallback((deltaMonths: number) => {
+    const [y, m, d] = stateRef.current.selectedDate.split('-').map(Number);
+    const firstOfTarget = new Date(y, (m || 1) - 1 + deltaMonths, 1);
+    const lastDayOfTarget = new Date(
+      firstOfTarget.getFullYear(),
+      firstOfTarget.getMonth() + 1,
+      0
+    ).getDate();
+    const clamped = new Date(
+      firstOfTarget.getFullYear(),
+      firstOfTarget.getMonth(),
+      Math.min(d || 1, lastDayOfTarget)
+    );
+    dispatch({ type: 'SET_SELECTED_DATE', date: formatLocalDate(clamped, 0) });
+  }, []);
+
   const selectEvent = useCallback((eventId: string | null, instanceDate?: string | null) => {
     dispatch({ type: 'SELECT_EVENT', eventId, instanceDate });
   }, []);
@@ -2926,6 +2943,22 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
 
     if (themeTransitionTimerRef.current) {
       clearTimeout(themeTransitionTimerRef.current);
+      themeTransitionTimerRef.current = null;
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion) {
+      html.classList.remove('theme-transitioning', 'color-mode-transitioning');
+      setThemeTransition(null);
+      html.setAttribute('data-design-theme', nextTheme);
+      html.classList.toggle('dark', nextMode === 'dark');
+      applyThemeMetaSync(nextMode, nextTheme);
+      void syncNativeStatusBar(nextMode, nextTheme);
+      return;
     }
 
     const kind: 'color-mode' | 'theme' = colorModeChanged ? 'color-mode' : 'theme';
@@ -3191,6 +3224,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       setSelectedDate,
       goToToday,
       navigateDate,
+      navigateMonth,
       selectEvent,
       setSearchQuery,
       setSidebarOpen,
@@ -3244,6 +3278,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       setSelectedDate,
       goToToday,
       navigateDate,
+      navigateMonth,
       selectEvent,
       setSearchQuery,
       setSidebarOpen,

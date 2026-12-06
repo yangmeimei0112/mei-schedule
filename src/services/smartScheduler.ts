@@ -174,6 +174,47 @@ function findNextFreeSlot(
 }
 
 /**
+ * Finds the earliest conflict-free slot within the work window of a specific local date key.
+ * Respects existing timed events (including expanded recurrence instances) and buffer zones.
+ */
+export function findSingleFreeSlotForDate(
+  durationMinutes: number,
+  existingEvents: ScheduleEvent[],
+  prefs: Pick<UserPreferences, 'workStartHour' | 'workEndHour'>,
+  dateKey: string
+): { startAt: string; endAt: string } | null {
+  const day = parseLocalDateKey(dateKey);
+  const expanded = expandRecurringEvents(existingEvents, dateKey, dateKey);
+  const occupied = buildOccupiedIntervals(expanded);
+  const workStart = Math.max(0, Math.min(23, prefs.workStartHour));
+  const workEnd = Math.max(workStart + 1, Math.min(24, prefs.workEndHour));
+  const earliestMs = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    workStart,
+    0,
+    0,
+    0
+  ).getTime();
+
+  const slot = findNextFreeSlot(
+    Math.max(15, durationMinutes || 30),
+    occupied,
+    workStart,
+    workEnd,
+    dateKey,
+    1,
+    earliestMs
+  );
+  if (!slot) return null;
+  return {
+    startAt: new Date(slot.startMs).toISOString(),
+    endAt: new Date(slot.endMs).toISOString()
+  };
+}
+
+/**
  * Preview-mode Auto-Fill: proposes time blocks for unscheduled incomplete tasks
  * ordered by priority -> dueDate -> sortOrder, respecting work window & buffers.
  */

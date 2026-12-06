@@ -218,10 +218,10 @@ test('4. 跨五端原生封裝設定、Electron 導覽隔離與 PWA／嚴格 CSP
   assert.equal(/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?\S[\s\S]*?<\/script>/i.test(htmlSrc), false, 'index.html 不可包含行內執行腳本');
   assert.equal(htmlSrc.includes('content="#38BDF8"'), false);
 
-  // Strict Vercel security headers & CSP
+  // Strict Vercel security headers & CSP (HUB-P2-05 Option A: whitelist Hub origin via frame-ancestors)
   const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
   const hdrs = Object.fromEntries(vercelCfg.headers[0].headers.map((h) => [h.key, h.value]));
-  assert.equal(hdrs['X-Frame-Options'], 'SAMEORIGIN');
+  assert.equal(hdrs['X-Frame-Options'], undefined, '改由 CSP frame-ancestors 精準白名單控制，移除衝突之 X-Frame-Options');
   assert.equal(hdrs['X-Content-Type-Options'], 'nosniff');
   assert.ok(hdrs['Strict-Transport-Security'].includes('max-age=63072000'));
   assert.equal(hdrs['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
@@ -230,6 +230,10 @@ test('4. 跨五端原生封裝設定、Electron 導覽隔離與 PWA／嚴格 CSP
   assert.ok(csp.includes("script-src 'self';"), 'CSP script-src 必須嚴格限定 self 且禁止 unsafe-inline');
   assert.ok(csp.includes("object-src 'none'"));
   assert.ok(csp.includes("base-uri 'self'"));
+  assert.ok(
+    csp.includes("frame-ancestors 'self' https://mei-creative-studio.vercel.app"),
+    'CSP frame-ancestors 必須嚴格限定 self 與母站大廳 https://mei-creative-studio.vercel.app'
+  );
   assert.ok(csp.includes('https://xtyuyuralrnwzsjvyslp.supabase.co'));
   assert.equal(csp.includes('*.supabase.co'), false, 'CSP connect-src 不可使用萬用字元 *.supabase.co');
 

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { LucideIcon, SquircleIconBadge } from './BrandMark';
 import { LikeBurstLayer, OdometerNumber, StrokeCheckIndicator } from './UiMomentsPrimitives';
 import { parseLocalDateKey } from '../services/recurrenceEngine';
+import { findSingleFreeSlotForDate } from '../services/smartScheduler';
 import { useScheduleStore } from '../store/useScheduleStore';
 import type { PriorityLevel, ScheduleTask } from '../types/schedule';
 import { useBackdropDismissGuard } from '../utils/uiMomentsMotion';
@@ -13,6 +14,7 @@ import { useBackdropDismissGuard } from '../utils/uiMomentsMotion';
  */
 function TaskInboxDrawer() {
   const {
+    events,
     tasks,
     selectedDate,
     preferences,
@@ -22,7 +24,8 @@ function TaskInboxDrawer() {
     toggleTaskComplete,
     deleteTask,
     scheduleTaskToTimeBlock,
-    openModal
+    openModal,
+    showToast
   } = useScheduleStore();
 
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -30,6 +33,7 @@ function TaskInboxDrawer() {
   const [newTaskPriority, setNewTaskPriority] = useState<PriorityLevel>(2);
   const [showCompletedTasks, setShowCompletedTasks] = useState(false);
   const [burstByTask, setBurstByTask] = useState<Record<string, number>>({});
+  const [isDraggingTask, setIsDraggingTask] = useState(false);
   const backdropGuard = useBackdropDismissGuard(() => setInboxDrawerOpen(false));
 
   const visibleTasks = useMemo(() => {
@@ -66,6 +70,13 @@ function TaskInboxDrawer() {
   };
 
   const handleQuickScheduleTask = (task: ScheduleTask) => {
+    const durationMin = Math.max(15, task.estimatedMinutes || 30);
+    const freeSlot = findSingleFreeSlotForDate(durationMin, events, preferences, selectedDate);
+    if (freeSlot) {
+      scheduleTaskToTimeBlock(task.id, freeSlot.startAt, freeSlot.endAt, task.calendarId || undefined);
+      return;
+    }
+
     const base = parseLocalDateKey(selectedDate);
     const start = new Date(
       base.getFullYear(),
@@ -76,8 +87,9 @@ function TaskInboxDrawer() {
       0,
       0
     );
-    const end = new Date(start.getTime() + Math.max(15, task.estimatedMinutes || 30) * 60_000);
+    const end = new Date(start.getTime() + durationMin * 60_000);
     scheduleTaskToTimeBlock(task.id, start.toISOString(), end.toISOString(), task.calendarId || undefined);
+    showToast('當日工作時段已滿，已先排入預設時段，可再拖曳微調', { icon: 'info' });
   };
 
   const handleDragStartTask = (e: React.DragEvent, task: ScheduleTask) => {
@@ -90,6 +102,18 @@ function TaskInboxDrawer() {
       })
     );
     e.dataTransfer.effectAllowed = 'move';
+    setIsDraggingTask(true);
+  };
+
+  const handleDragEndTask = () => {
+    setIsDraggingTask(false);
+  };
+
+  const handleOpenSmartScheduler = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1536) {
+      setInboxDrawerOpen(false);
+    }
+    openModal('smart');
   };
 
   return (
@@ -98,7 +122,9 @@ function TaskInboxDrawer() {
       <div
         data-testid="right-inbox-drawer-overlay"
         {...backdropGuard}
-        className="um-backdrop-enter 2xl:hidden fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-sm"
+        className={`um-backdrop-enter 2xl:hidden fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-sm transition-opacity ${
+          isDraggingTask ? 'lg:pointer-events-none lg:opacity-0' : ''
+        }`}
         aria-hidden="true"
       />
 
@@ -133,7 +159,7 @@ function TaskInboxDrawer() {
             <button
               type="button"
               data-testid="inbox-auto-schedule-btn"
-              onClick={() => openModal('smart')}
+              onClick={handleOpenSmartScheduler}
               title="使用智慧助手將未排程待辦自動填入空檔"
               className="px-2 py-1 rounded-lg text-[11px] font-bold theme-accent-deep hover:bg-[var(--accent-soft-bg)] inline-flex items-center gap-1 transition-colors"
             >
@@ -217,7 +243,8 @@ function TaskInboxDrawer() {
 
           <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[var(--accent-soft-bg)]/60 text-[11px] text-[var(--text-muted)]">
             <LucideIcon name="grip-vertical" size={12} className="theme-accent-text shrink-0" />
-            <span>拖曳卡片進中間時段格，或點日曆鍵一鍵排入</span>
+            <span className="hidden lg:inline">拖曳卡片進中間時段格，或點日曆鍵一鍵排入</span>
+            <span className="lg:hidden">點日曆鍵一鍵排入，或點智慧排塊自動安排</span>
           </div>
         </div>
 
@@ -267,6 +294,7 @@ function TaskInboxDrawer() {
                   data-testid={`inbox-task-${task.id}`}
                   draggable={!task.completed}
                   onDragStart={(e) => handleDragStartTask(e, task)}
+                  onDragEnd={handleDragEndTask}
                   className={`group p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] hover:border-[var(--border-hover)] transition-colors cursor-grab active:cursor-grabbing ${
                     task.completed ? 'opacity-55' : ''
                   }`}
@@ -345,8 +373,8 @@ function TaskInboxDrawer() {
           )}
         </div>
 
-        {/* Footer Toggle */}
-        <div className="shrink-0 px-4 py-2.5 border-t border-[var(--border-subtle)] pb-safe">
+        {/* Footer Toggle — 2xl:pb-20 keeps toggle comfortably above bottom-right Mei Dock */}
+        <div className="shrink-0 px-4 py-2.5 border-t border-[var(--border-subtle)] pb-safe 2xl:pb-20">
           <button
             type="button"
             onClick={() => setShowCompletedTasks((v) => !v)}

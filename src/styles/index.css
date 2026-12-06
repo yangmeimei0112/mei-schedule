@@ -1021,6 +1021,10 @@ html.color-mode-transitioning .squircle-icon-badge {
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
   }
+
+  .theme-crossfade-veil {
+    display: none !important;
+  }
 }
 
 /* ==========================================================================
@@ -1348,7 +1352,7 @@ body.tray-route #mei-dock-edge-tab {
   }
 
   [data-testid="studio-toast"] {
-    bottom: 0.875rem !important;
+    bottom: 4.5rem !important;
   }
 }
 
@@ -1459,7 +1463,7 @@ body.tray-route #mei-dock-edge-tab {
 }
 
 .um-view-enter {
-  animation: um-view-enter var(--um-duration-fast) var(--um-ease) both;
+  animation: um-view-enter var(--um-duration-fast) var(--um-ease) backwards;
 }
 
 .um-elastic-indicator {
