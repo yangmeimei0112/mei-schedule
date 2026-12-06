@@ -44,7 +44,7 @@ jobs:
       - name: Compile Electron main process & verify static rules
         run: npm run build:electron:check
       - name: Upload Web dist artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: meischedule-web-dist
           path: dist/
@@ -82,7 +82,7 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: release/*.exe
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: meischedule-windows-exe
           path: |
@@ -117,7 +117,7 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: release/*.dmg
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: meischedule-macos-dmg
           path: |
@@ -176,7 +176,7 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: android/app/build/outputs/apk/debug/*.apk
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: meischedule-android-apk
           path: |
@@ -205,7 +205,7 @@ jobs:
           npx cap sync ios
       - name: Archive Xcode project for signing
         run: tar -czf meischedule-ios-xcode-project.tar.gz ios/
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: meischedule-ios-xcode-project
           path: meischedule-ios-xcode-project.tar.gz
