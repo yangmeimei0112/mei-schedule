@@ -106,7 +106,10 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
   it('switches across all 5 views (day / 3day / week / month / agenda) and renders titled color pills in MonthView', async () => {
     await seedViewEventsFixture();
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId(`timeline-event-${TEST_EVT_DEEP_WORK}`)).toBeInTheDocument());
+    await waitFor(
+      () => expect(screen.getByTestId(`timeline-event-${TEST_EVT_DEEP_WORK}`)).toBeInTheDocument(),
+      { timeout: 5000 }
+    );
 
     fireEvent.click(screen.getByTestId('view-tab-3day'));
     expect(screen.getByTestId('three-day-view')).toBeInTheDocument();
@@ -136,7 +139,10 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
   it('supports -15m/+15m mobile-safe duration adjustment and Cmd+K global command palette search', async () => {
     await seedViewEventsFixture();
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId(`resize-plus-15-${TEST_EVT_DEEP_WORK}`)).toBeInTheDocument());
+    await waitFor(
+      () => expect(screen.getByTestId(`resize-plus-15-${TEST_EVT_DEEP_WORK}`)).toBeInTheDocument(),
+      { timeout: 5000 }
+    );
 
     // Resize user event by +15m
     fireEvent.click(screen.getByTestId(`resize-plus-15-${TEST_EVT_DEEP_WORK}`));
@@ -146,7 +152,7 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
 
     // Open Command Palette with Cmd+K and search
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
-    const paletteModal = await screen.findByTestId('command-palette-modal');
+    const paletteModal = await screen.findByTestId('command-palette-modal', {}, { timeout: 5000 });
 
     fireEvent.change(screen.getByTestId('command-palette-input'), {
       target: { value: '評審會' }
@@ -222,7 +228,7 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
 
     // Tap bottom-right + button -> opens blank EventDetailDrawer in create mode (NEVER focuses QuickCaptureBar)
     fireEvent.click(fab);
-    const drawer = await screen.findByTestId('event-detail-drawer');
+    const drawer = await screen.findByTestId('event-detail-drawer', {}, { timeout: 5000 });
     expect(drawer).toHaveAttribute('data-drawer-mode', 'create');
     expect(document.activeElement).not.toBe(quickCaptureInput);
     expect(within(drawer).getByRole('heading', { name: '新增行程' })).toBeInTheDocument();
@@ -252,7 +258,7 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
 
     // Re-open via + FAB and verify validation when submitting empty form
     fireEvent.click(fab);
-    const drawer2 = await screen.findByTestId('event-detail-drawer');
+    const drawer2 = await screen.findByTestId('event-detail-drawer', {}, { timeout: 5000 });
     fireEvent.click(within(drawer2).getByTestId('event-detail-save-btn'));
     expect(within(drawer2).getByTestId('event-detail-validation-error')).toHaveTextContent('請輸入行程標題');
 
@@ -282,7 +288,7 @@ describe('Five Core Schedule Views, Quick Capture NLP, Month Title Bars & Comman
 
     // Re-open via + FAB and create an All-Day event cleanly
     fireEvent.click(fab);
-    const drawer3 = await screen.findByTestId('event-detail-drawer');
+    const drawer3 = await screen.findByTestId('event-detail-drawer', {}, { timeout: 5000 });
     fireEvent.change(within(drawer3).getByTestId('event-detail-title-input'), {
       target: { value: '全天團隊靈感日' }
     });

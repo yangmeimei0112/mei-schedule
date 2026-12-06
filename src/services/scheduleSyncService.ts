@@ -510,6 +510,18 @@ export function rowToPreferences(row: Record<string, unknown>): UserPreferences 
 // Bidirectional LWW Merge & FK-Ordered Offline Sync Queue Flush
 // ============================================================================
 
+export function isIsoTimestampNewer(
+  candidateTs?: string | null,
+  baselineTs?: string | null
+): boolean {
+  const a = candidateTs ? Date.parse(candidateTs) : Number.NaN;
+  const b = baselineTs ? Date.parse(baselineTs) : Number.NaN;
+  if (Number.isFinite(a) && Number.isFinite(b)) {
+    return a > b;
+  }
+  return (candidateTs || '') > (baselineTs || '');
+}
+
 function mergeByUpdatedAt<T extends { id: string; updatedAt: string }>(local: T[], remote: T[]): {
   merged: T[];
   toPush: T[];
@@ -520,7 +532,7 @@ function mergeByUpdatedAt<T extends { id: string; updatedAt: string }>(local: T[
 
   for (const item of local) {
     const r = remoteMap.get(item.id);
-    if (!r || item.updatedAt > r.updatedAt) {
+    if (!r || isIsoTimestampNewer(item.updatedAt, r.updatedAt)) {
       mergedMap.set(item.id, item);
       toPush.push(item);
     }
@@ -879,7 +891,7 @@ export async function mergeLocalAndCloudOnSignIn(
 
     // 6. Merge Preferences
     const mergedPreferences =
-      remotePref && remotePref.updatedAt >= rekeyed.preferences.updatedAt
+      remotePref && !isIsoTimestampNewer(rekeyed.preferences.updatedAt, remotePref.updatedAt)
         ? remotePref
         : rekeyed.preferences;
 
@@ -1076,6 +1088,7 @@ export interface RotateInviteCodeRemoteResult {
   mode: 'cloud' | 'local-fallback';
   inviteCode: string | null;
   inviteExpiresAt: string | null;
+  updatedAt?: string | null;
   error: string | null;
 }
 
@@ -1482,14 +1495,15 @@ export async function rotateSharedInviteCodeRemote(
       return { mode: 'cloud', inviteCode: null, inviteExpiresAt: null, error: '伺服器未回傳有效邀請碼' };
     }
 
-    // Read back authoritative invite_code & invite_expires_at from DB when client.from is available
+    // Read back authoritative invite_code, invite_expires_at & updated_at from DB when client.from is available
     let authoritativeCode = rotated;
     let authoritativeExpiresAt: string | null = null;
+    let authoritativeUpdatedAt: string | null = null;
     if (typeof customClient.from === 'function') {
       try {
         const readBack = await customClient
           .from('mei_schedule_calendars')
-          .select('invite_code, invite_expires_at')
+          .select('invite_code, invite_expires_at, updated_at')
           .eq('id', calendarId)
           .maybeSingle();
         if (!readBack.error && readBack.data) {
@@ -1500,6 +1514,9 @@ export async function rotateSharedInviteCodeRemote(
           if (typeof row.invite_expires_at === 'string' && row.invite_expires_at) {
             authoritativeExpiresAt = row.invite_expires_at;
           }
+          if (typeof row.updated_at === 'string' && row.updated_at) {
+            authoritativeUpdatedAt = row.updated_at;
+          }
         }
       } catch {
         // Fallback to local estimate below
@@ -1508,7 +1525,13 @@ export async function rotateSharedInviteCodeRemote(
 
     const expiresAt =
       authoritativeExpiresAt || new Date(Date.now() + clampedDays * 86_400_000).toISOString();
-    return { mode: 'cloud', inviteCode: authoritativeCode, inviteExpiresAt: expiresAt, error: null };
+    return {
+      mode: 'cloud',
+      inviteCode: authoritativeCode,
+      inviteExpiresAt: expiresAt,
+      updatedAt: authoritativeUpdatedAt,
+      error: null
+    };
   } catch (err) {
     if (isTableNotFoundError(err) || isNetworkOrOfflineError(err)) {
       return { mode: 'local-fallback', inviteCode: null, inviteExpiresAt: null, error: null };

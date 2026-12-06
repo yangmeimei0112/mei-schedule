@@ -907,9 +907,15 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       const nowIso = new Date().toISOString();
       const uid = getActiveUserId();
       const defaultCal = getDefaultWritableCalendar();
-      const targetCalId = input.calendarId || defaultCal?.id || generateUuidV4();
+      const requestedCalExists = Boolean(
+        input.calendarId && stateRef.current.present.calendars.some((c) => c.id === input.calendarId)
+      );
+      const targetCalId = requestedCalExists
+        ? input.calendarId!
+        : defaultCal?.id || stateRef.current.present.calendars[0]?.id || generateUuidV4();
 
-      if (input.calendarId && getCurrentUserRoleForCalendar(input.calendarId) === 'viewer') {
+      const targetCalExists = stateRef.current.present.calendars.some((c) => c.id === targetCalId);
+      if (targetCalExists && getCurrentUserRoleForCalendar(targetCalId) === 'viewer') {
         showToast('您在此共享日曆為檢視者權限，無法新增行程', { icon: 'lock' });
         return null;
       }
@@ -2216,8 +2222,9 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
         return { success: false, error: errMsg };
       }
 
-      // Update local state silently — NEVER call updateCalendar (DB already updated by RPC)
-      const nowIso = new Date().toISOString();
+      // Update local state silently — NEVER call updateCalendar (DB already updated by RPC).
+      // Keep server-authoritative updatedAt (or existing updatedAt) so subsequent LWW cloud merges
+      // never treat a client-clock bump as newer than the DB row and trigger a redundant upsert.
       const nextSnapshot: ScheduleDataSnapshot = {
         ...stateRef.current.present,
         calendars: stateRef.current.present.calendars.map((c) =>
@@ -2226,7 +2233,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
                 ...c,
                 inviteCode: remote.inviteCode,
                 inviteExpiresAt: remote.inviteExpiresAt,
-                updatedAt: nowIso
+                updatedAt: remote.updatedAt || c.updatedAt
               }
             : c
         )
@@ -2789,11 +2796,23 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     const initialOwnerId = initialMember?.uid || 'local-guest';
     void localStore
       .loadInitialScheduleState(
-        () =>
-          createCleanInitialScheduleState(
-            stateRef.current.currentMember?.uid || 'local-guest',
+        () => {
+          const activeUid = stateRef.current.currentMember?.uid || 'local-guest';
+          const curSnap = stateRef.current.present;
+          if (
+            curSnap.calendars.length > 0 &&
+            curSnap.calendars.every((c) => c.ownerId === activeUid)
+          ) {
+            return {
+              snapshot: curSnap,
+              preferences: getEffectivePreferences()
+            };
+          }
+          return createCleanInitialScheduleState(
+            activeUid,
             stateRef.current.currentMember?.displayName
-          ),
+          );
+        },
         {
           signal: controller.signal,
           ownerId: initialOwnerId,

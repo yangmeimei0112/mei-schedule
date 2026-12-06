@@ -98,13 +98,15 @@ export default function EventDetailDrawer() {
   const startInputRef = useRef<HTMLInputElement>(null);
 
   const [title, setTitle] = useState('');
-  const [calendarId, setCalendarId] = useState('');
+  const [calendarId, setCalendarId] = useState(() => (isCreateMode ? defaultCreateCalendar?.id || '' : ''));
   const [startLocal, setStartLocal] = useState('');
   const [endLocal, setEndLocal] = useState('');
   const [allDayStartDate, setAllDayStartDate] = useState('');
   const [allDayEndDate, setAllDayEndDate] = useState('');
   const [allDay, setAllDay] = useState(false);
-  const [colorToken, setColorToken] = useState<ColorToken>('sky');
+  const [colorToken, setColorToken] = useState<ColorToken>(() =>
+    isCreateMode ? defaultCreateCalendar?.colorToken || 'sky' : 'sky'
+  );
   const [categoryTag, setCategoryTag] = useState('');
   const [location, setLocation] = useState('');
   const [notes, setNotes] = useState('');
@@ -124,7 +126,9 @@ export default function EventDetailDrawer() {
   const [recEnabled, setRecEnabled] = useState(false);
   const [recFreq, setRecFreq] = useState<RecurrenceFreq>('weekly');
   const [recInterval, setRecInterval] = useState(1);
-  const [recWeekdays, setRecWeekdays] = useState<number[]>([1, 3, 5]);
+  const [recWeekdays, setRecWeekdays] = useState<number[]>(() =>
+    isCreateMode ? [new Date().getDay()] : [1, 3, 5]
+  );
   const [recUntil, setRecUntil] = useState('');
   const [editScope, setEditScope] = useState<RecurrenceEditScope>('all');
 
@@ -143,7 +147,20 @@ export default function EventDetailDrawer() {
 
   const backdropGuard = useBackdropDismissGuard(handleClose);
 
+  // Track which form target has already been initialized so a delayed React 18 passive mount effect
+  // (e.g. after React.lazy resolution) never overwrites immediate user interactions in create mode.
+  const initializedFormKeyRef = useRef<string | null>(isCreateMode ? 'create' : null);
+
   useEffect(() => {
+    const nextFormKey = isCreateMode
+      ? 'create'
+      : event
+        ? `event:${event.id}:${event.updatedAt}`
+        : null;
+    if (nextFormKey && initializedFormKeyRef.current === nextFormKey) {
+      return;
+    }
+    initializedFormKeyRef.current = nextFormKey;
     setValidationError(null);
     if (isCreateMode) {
       const defCal = defaultCreateCalendarRef.current;
@@ -208,6 +225,23 @@ export default function EventDetailDrawer() {
     }
     setEditScope('all');
   }, [event, isCreateMode]);
+
+  useEffect(() => {
+    if (!isCreateMode) return;
+    const needsRebind =
+      !calendarId ||
+      !calendars.some((c) => c.id === calendarId) ||
+      getCurrentUserRoleForCalendar(calendarId) === 'viewer';
+    if (!needsRebind) return;
+    const fallbackCal = defaultCreateCalendarRef.current;
+    if (
+      fallbackCal?.id &&
+      fallbackCal.id !== calendarId &&
+      getCurrentUserRoleForCalendar(fallbackCal.id) !== 'viewer'
+    ) {
+      setCalendarId(fallbackCal.id);
+    }
+  }, [isCreateMode, calendarId, calendars, getCurrentUserRoleForCalendar]);
 
   if (!event && !isCreateMode) return null;
 
@@ -321,7 +355,7 @@ export default function EventDetailDrawer() {
     setValidationError(null);
 
     if (isCreateMode) {
-      createEvent({
+      const created = createEvent({
         title: trimmedTitle,
         calendarId: calendarId || defaultCreateCalendar?.id,
         startAt: startIso,
@@ -339,6 +373,7 @@ export default function EventDetailDrawer() {
         subtasks,
         recurrenceRule: buildRulePayload()
       });
+      if (!created) return;
       setSelectedDate(toLocalDateKey(new Date(startIso)));
       closeModal();
       return;

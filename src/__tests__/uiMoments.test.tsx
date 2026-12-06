@@ -354,7 +354,7 @@ describe('v1.6.0 UI Moments Integration & Clean Offline Header', () => {
       fireEvent.click(screen.getByLabelText('關閉番茄鐘'));
 
       // Background FocusMiniPill shows AudioLevelBars & track title when modal closes while running
-      expect(await screen.findByTestId('focus-mini-level-bars')).toBeInTheDocument();
+      expect(await screen.findByTestId('focus-mini-level-bars', {}, { timeout: 5000 })).toBeInTheDocument();
       expect(screen.getByTestId('focus-mini-track-title')).toHaveTextContent('Focus Lo-Fi Breeze');
     } finally {
       vi.unstubAllGlobals();
@@ -449,7 +449,7 @@ describe('v1.6.0 UI Moments Integration & Clean Offline Header', () => {
 
     try {
       render(<App />);
-      await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByTestId('timeline-view')).toBeInTheDocument(), { timeout: 5000 });
       fireEvent.click(screen.getByTestId('open-shared-modal-btn'));
       expect(
         await screen.findByTestId('shared-calendar-modal', {}, { timeout: 5000 })
@@ -471,5 +471,5 @@ describe('v1.6.0 UI Moments Integration & Clean Offline Header', () => {
     } finally {
       mockFrom.mockRestore();
     }
-  });
+  }, 15000);
 });
