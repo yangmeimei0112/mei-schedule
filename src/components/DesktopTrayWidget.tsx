@@ -15,12 +15,26 @@ function formatHM(iso: string): string {
  * Ultra-fast mini view of today's upcoming schedule + natural language quick capture.
  */
 export default function DesktopTrayWidget() {
-  const { events, toggleEventComplete } = useScheduleStore();
+  const { calendars, events, preferences, toggleEventComplete } = useScheduleStore();
   const todayKey = formatLocalDate(new Date(), 0);
 
+  const visibleEvents = useMemo(() => {
+    const activeSet = preferences.activeCalendarSet;
+    const visibleIds = new Set(
+      calendars
+        .filter((cal) => {
+          if (cal.visible === false) return false;
+          if (activeSet !== 'all' && cal.calendarSet !== activeSet) return false;
+          return true;
+        })
+        .map((cal) => cal.id)
+    );
+    return events.filter((e) => visibleIds.has(e.calendarId));
+  }, [calendars, events, preferences.activeCalendarSet]);
+
   const todayEvents = useMemo(
-    () => expandRecurringEvents(events, todayKey, todayKey),
-    [events, todayKey]
+    () => expandRecurringEvents(visibleEvents, todayKey, todayKey),
+    [visibleEvents, todayKey]
   );
 
   const handleOpenMainWindow = () => {

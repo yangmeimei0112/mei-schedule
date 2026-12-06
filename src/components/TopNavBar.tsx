@@ -42,11 +42,17 @@ export function formatHeaderDateRange(
   }
   if (viewMode === 'week') {
     const { start, end } = getWeekBounds(base, weekStartsOn);
+    if (start.getFullYear() !== end.getFullYear()) {
+      return `${start.getFullYear()}/${start.getMonth() + 1}/${start.getDate()} – ${end.getFullYear()}/${end.getMonth() + 1}/${end.getDate()}`;
+    }
     return `${start.getFullYear()} / ${start.getMonth() + 1}/${start.getDate()} – ${end.getMonth() + 1}/${end.getDate()}`;
   }
   if (viewMode === '3day') {
     const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 2);
-    return `${base.getMonth() + 1}/${base.getDate()} – ${end.getMonth() + 1}/${end.getDate()}`;
+    if (base.getFullYear() !== end.getFullYear()) {
+      return `${base.getFullYear()}/${base.getMonth() + 1}/${base.getDate()} – ${end.getFullYear()}/${end.getMonth() + 1}/${end.getDate()}`;
+    }
+    return `${base.getFullYear()} / ${base.getMonth() + 1}/${base.getDate()} – ${end.getMonth() + 1}/${end.getDate()}`;
   }
   return `${base.getFullYear()} 年 ${base.getMonth() + 1} 月 ${base.getDate()} 日 (週${weekdays[base.getDay()]})`;
 }
@@ -65,10 +71,16 @@ export function formatCompactMobileDate(
   }
   if (viewMode === 'week') {
     const { start, end } = getWeekBounds(base, weekStartsOn);
+    if (start.getFullYear() !== end.getFullYear()) {
+      return `${start.getFullYear()}/${start.getMonth() + 1}/${start.getDate()}–${end.getFullYear()}/${end.getMonth() + 1}/${end.getDate()}`;
+    }
     return `${start.getMonth() + 1}/${start.getDate()}–${end.getMonth() + 1}/${end.getDate()}`;
   }
   if (viewMode === '3day') {
     const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 2);
+    if (base.getFullYear() !== end.getFullYear()) {
+      return `${base.getFullYear()}/${base.getMonth() + 1}/${base.getDate()}–${end.getFullYear()}/${end.getMonth() + 1}/${end.getDate()}`;
+    }
     return `${base.getMonth() + 1}/${base.getDate()}–${end.getMonth() + 1}/${end.getDate()}`;
   }
   return `${base.getMonth() + 1}月${base.getDate()}日 (週${weekdays[base.getDay()]})`;
@@ -88,10 +100,16 @@ export function formatUltraCompactDate(
   }
   if (viewMode === 'week') {
     const { start, end } = getWeekBounds(base, weekStartsOn);
+    if (start.getFullYear() !== end.getFullYear()) {
+      return `${String(start.getFullYear()).slice(-2)}/${start.getMonth() + 1}/${start.getDate()}–${String(end.getFullYear()).slice(-2)}/${end.getMonth() + 1}/${end.getDate()}`;
+    }
     return `${start.getMonth() + 1}/${start.getDate()}–${end.getMonth() + 1}/${end.getDate()}`;
   }
   if (viewMode === '3day') {
     const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 2);
+    if (base.getFullYear() !== end.getFullYear()) {
+      return `${String(base.getFullYear()).slice(-2)}/${base.getMonth() + 1}/${base.getDate()}–${String(end.getFullYear()).slice(-2)}/${end.getMonth() + 1}/${end.getDate()}`;
+    }
     return `${base.getMonth() + 1}/${base.getDate()}–${end.getMonth() + 1}/${end.getDate()}`;
   }
   return `${base.getMonth() + 1}/${base.getDate()}(${weekdays[base.getDay()]})`;
@@ -247,7 +265,7 @@ function TopNavBar() {
         {/* Right: Background Focus Pill + Minimal Utility Cluster (Undo/Redo + Right Task Inbox Wing Toggle) */}
         <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink-0 lg:max-w-full lg:justify-self-end">
           <FocusMiniPill />
-          <div className="hidden md:inline-flex lg:hidden xl:inline-flex items-center gap-0.5 shrink-0">
+          <div className="hidden md:inline-flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               data-testid="header-undo-btn"

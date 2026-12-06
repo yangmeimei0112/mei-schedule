@@ -891,10 +891,11 @@ export default function FocusTimerModal() {
                   data-testid="focus-music-volume-slider"
                   min={0}
                   max={100}
+                  disabled={!audio.musicTrack}
                   value={Math.round(audio.musicVolume * 100)}
                   onChange={(e) => setMusicVolume(Number(e.target.value) / 100)}
                   aria-label="輕音樂音量"
-                  className="w-full theme-checkbox h-1.5 rounded-full cursor-pointer"
+                  className="w-full theme-checkbox h-1.5 rounded-full cursor-pointer disabled:cursor-not-allowed"
                 />
               </label>
             </div>

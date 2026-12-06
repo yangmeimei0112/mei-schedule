@@ -29,7 +29,10 @@ export default function CalendarSyncModal() {
 
   const [targetCalendarId, setTargetCalendarId] = useState(calendars[0]?.id || '');
   const [icsPasteText, setIcsPasteText] = useState('');
-  const [importReport, setImportReport] = useState<string | null>(null);
+  const [importReport, setImportReport] = useState<{
+    tone: 'success' | 'warning' | 'error';
+    message: string;
+  } | null>(null);
   const [notifyStatus, setNotifyStatus] = useState<string>('');
   const [notifyEnabled, setNotifyEnabled] = useState<boolean>(
     () => typeof Notification !== 'undefined' && Notification.permission === 'granted'
@@ -63,8 +66,14 @@ export default function CalendarSyncModal() {
     if (parsed.events.length === 0) {
       setImportReport(
         parsed.skippedCount > 0
-          ? `未新增行程（略過 ${parsed.skippedCount} 筆已存在或格式不完整事件）`
-          : '找不到有效的 VEVENT 行程內容'
+          ? {
+              tone: 'warning',
+              message: `未新增行程（略過 ${parsed.skippedCount} 筆已存在或格式不完整事件）`
+            }
+          : {
+              tone: 'error',
+              message: '找不到有效的 VEVENT 行程內容'
+            }
       );
       return;
     }
@@ -73,9 +82,10 @@ export default function CalendarSyncModal() {
       [...events, ...parsed.events],
       `已從 .ics 匯入 ${parsed.events.length} 筆排程`
     );
-    setImportReport(
-      `成功匯入 ${parsed.events.length} 筆行程${parsed.skippedCount > 0 ? `（略過重複 ${parsed.skippedCount} 筆）` : ''}`
-    );
+    setImportReport({
+      tone: 'success',
+      message: `成功匯入 ${parsed.events.length} 筆行程${parsed.skippedCount > 0 ? `（略過重複 ${parsed.skippedCount} 筆）` : ''}`
+    });
     setIcsPasteText('');
   };
 
@@ -242,8 +252,18 @@ export default function CalendarSyncModal() {
             />
             <div className="flex items-center justify-between gap-2">
               {importReport ? (
-                <span data-testid="sync-import-report" className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                  {importReport}
+                <span
+                  data-testid="sync-import-report"
+                  data-tone={importReport.tone}
+                  className={`text-xs font-bold ${
+                    importReport.tone === 'error'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : importReport.tone === 'warning'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {importReport.message}
                 </span>
               ) : (
                 <span className="text-[11px] text-[var(--text-muted)]">支援 RRULE 重複規則與全天事件</span>

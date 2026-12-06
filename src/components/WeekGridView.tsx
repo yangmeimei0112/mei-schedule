@@ -94,6 +94,7 @@ function WeekGridView({ mode, instances }: WeekGridViewProps) {
     preferences,
     selectEvent,
     setSelectedDate,
+    setViewMode,
     moveOrResizeEvent,
     scheduleTaskToTimeBlock,
     createEvent,
@@ -296,11 +297,37 @@ function WeekGridView({ mode, instances }: WeekGridViewProps) {
               const colTimed = instances.filter((i) => i.occurrenceDate === col.dateKey && !i.allDay);
               const positioned = layoutDayOverlapLanes(colTimed);
               const autoWrapEnabled = preferences.autoWrapTitles !== false;
+              const maxVisibleLanes = mode === 'week' ? 3 : 4;
+              const visiblePositioned = positioned.filter((item) => item.lane < maxVisibleLanes);
+              const hiddenPositioned = positioned
+                .filter((item) => item.lane >= maxVisibleLanes)
+                .sort((a, b) => a.topPx - b.topPx);
+
+              const overflowClusters: Array<{
+                topPx: number;
+                bottomPx: number;
+                hiddenCount: number;
+              }> = [];
+              for (const item of hiddenPositioned) {
+                const itemBottom = item.topPx + item.heightPx;
+                const last = overflowClusters[overflowClusters.length - 1];
+                if (last && item.topPx < last.bottomPx) {
+                  last.bottomPx = Math.max(last.bottomPx, itemBottom);
+                  last.hiddenCount += 1;
+                } else {
+                  overflowClusters.push({
+                    topPx: item.topPx,
+                    bottomPx: itemBottom,
+                    hiddenCount: 1
+                  });
+                }
+              }
 
               return (
                 <div
                   key={col.dateKey}
-                  className="relative border-l border-[var(--border-subtle)]"
+                  data-testid={`week-day-column-${col.dateKey}`}
+                  className="relative border-l border-[var(--border-subtle)] overflow-hidden"
                   style={{ height: `${hours.length * HOUR_HEIGHT_PX}px` }}
                 >
                   {/* Background Hour Drop Slots */}
@@ -338,9 +365,10 @@ function WeekGridView({ mode, instances }: WeekGridViewProps) {
                   })}
 
                   {/* Positioned Event Blocks */}
-                  {positioned.map(({ event, topPx, heightPx, maxExpandHeightPx, lane, totalLanes }) => {
+                  {visiblePositioned.map(({ event, topPx, heightPx, maxExpandHeightPx, lane, totalLanes }) => {
                     const palette = COLOR_TOKEN_PALETTE[event.colorToken] || COLOR_TOKEN_PALETTE.sky;
-                    const widthPct = 100 / totalLanes;
+                    const effectiveLanes = Math.min(totalLanes, maxVisibleLanes);
+                    const widthPct = 100 / effectiveLanes;
                     const leftPct = lane * widthPct;
                     const hasConflict = conflictIds.has(event.instanceId);
 
@@ -403,6 +431,25 @@ function WeekGridView({ mode, instances }: WeekGridViewProps) {
                       </button>
                     );
                   })}
+
+                  {/* Collapsed Overlap Cluster Badges (SCH-P2-13) */}
+                  {overflowClusters.map((cluster, idx) => (
+                    <button
+                      key={`${col.dateKey}-overflow-${idx}`}
+                      type="button"
+                      data-testid={`week-overlap-overflow-${col.dateKey}-${idx}`}
+                      onClick={() => {
+                        setSelectedDate(col.dateKey);
+                        setViewMode('day');
+                      }}
+                      title={`切換至日視角檢視其餘 ${cluster.hiddenCount} 筆重疊行程`}
+                      style={{ top: `${cluster.topPx + 4}px` }}
+                      className="absolute right-1 z-20 max-w-[calc(100%-8px)] px-2 py-0.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold shadow-md inline-flex items-center gap-1 truncate transition-colors"
+                    >
+                      <LucideIcon name="layers" size={10} className="shrink-0" />
+                      <span className="truncate">+{cluster.hiddenCount} 筆衝突</span>
+                    </button>
+                  ))}
                 </div>
               );
             })}

@@ -24,6 +24,7 @@ const QuickCaptureBar = forwardRef<HTMLInputElement, QuickCaptureBarProps>(funct
     createEvent,
     createTask,
     setSelectedDate,
+    openModal,
     getCurrentUserRoleForCalendar,
     getDefaultWritableCalendar
   } = useScheduleStore();
@@ -139,6 +140,20 @@ const QuickCaptureBar = forwardRef<HTMLInputElement, QuickCaptureBarProps>(funct
           <LucideIcon name={captureAsTask ? 'inbox' : 'calendar-plus'} size={13} />
           <span>{captureAsTask ? '收件匣' : '時間塊'}</span>
         </button>
+
+        {!compact && (
+          <button
+            type="button"
+            data-testid="quick-capture-full-form-btn"
+            onClick={() => openModal('event-create')}
+            title="開啟空白完整新增行程表單"
+            aria-label="開啟空白完整新增行程表單"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] shrink-0 transition-colors"
+          >
+            <LucideIcon name="plus" size={13} />
+            <span>完整表單</span>
+          </button>
+        )}
 
         <PaperPlaneSendButton
           type="submit"

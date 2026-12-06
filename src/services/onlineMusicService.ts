@@ -96,14 +96,14 @@ export function toSearchAudioError(err: unknown): SearchAudioError {
 // ============================================================================
 
 export const CURATED_MUSIC_CHIPS: CuratedSearchChip[] = [
-  { id: 'lofi-study', label: 'Lo-Fi 讀書', query: 'lofi chillhop', icon: 'disc-3' },
-  { id: 'soft-piano', label: '柔和鋼琴', query: 'soft piano relaxing', icon: 'music' },
-  { id: 'acoustic-guitar', label: '木吉他獨奏', query: 'acoustic guitar calm', icon: 'audio-lines' },
+  { id: 'soft-piano', label: '柔和鋼琴', query: 'piano', icon: 'music' },
+  { id: 'lofi-study', label: 'Lo-Fi 讀書', query: 'chill', icon: 'disc-3' },
+  { id: 'acoustic-guitar', label: '木吉他獨奏', query: 'acoustic guitar', icon: 'audio-lines' },
   { id: 'classical-piano', label: '古典鋼琴', query: 'classical piano', icon: 'book-open' },
-  { id: 'jazz-lounge', label: '爵士咖啡', query: 'jazz piano lounge', icon: 'coffee' },
-  { id: 'ambient-inst', label: '空靈氛圍', query: 'ambient instrumental', icon: 'sparkles' },
-  { id: 'meditation', label: '冥想舒眠', query: 'meditation calm', icon: 'moon' },
-  { id: 'music-box', label: '療癒八音盒', query: 'music box lullaby', icon: 'star' }
+  { id: 'jazz-lounge', label: '爵士咖啡', query: 'jazz piano', icon: 'coffee' },
+  { id: 'ambient-inst', label: '空靈氛圍', query: 'ambient', icon: 'sparkles' },
+  { id: 'meditation', label: '冥想舒眠', query: 'meditation', icon: 'moon' },
+  { id: 'music-box', label: '療癒八音盒', query: 'lullaby', icon: 'star' }
 ];
 
 export const CURATED_RADIO_CHIPS: CuratedSearchChip[] = [
@@ -972,7 +972,7 @@ export async function searchOnlineAudio(params: {
     };
   }
 
-  const result =
+  let result =
     params.category === 'radio'
       ? await searchRadioBrowser({
           originalQuery,
@@ -989,6 +989,37 @@ export async function searchOnlineAudio(params: {
           page: safePage,
           signal: params.signal
         });
+
+  // SCH-P2-11: If a multi-word Openverse query returns 0 hits on page 1, automatically retry
+  // once with the core keyword so curated/bilingual searches avoid unnecessary empty states.
+  if (params.category !== 'radio' && safePage === 1 && result.tracks.length === 0) {
+    const tokens = effectiveQuery.split(/\s+/).filter(Boolean);
+    if (tokens.length > 1) {
+      const genericModifiers = new Set([
+        'soft',
+        'calm',
+        'gentle',
+        'relaxing',
+        'slow',
+        'quiet',
+        'smooth',
+        'deep',
+        'light'
+      ]);
+      const fallbackKeyword =
+        tokens.find((token) => !genericModifiers.has(token.toLowerCase())) || tokens[0];
+      if (fallbackKeyword && fallbackKeyword.toLowerCase() !== effectiveQuery.toLowerCase()) {
+        result = await searchOpenverse({
+          category: params.category,
+          originalQuery,
+          effectiveQuery: fallbackKeyword,
+          translated,
+          page: safePage,
+          signal: params.signal
+        });
+      }
+    }
+  }
 
   setCachedSearch(cacheKey, result);
   return result;

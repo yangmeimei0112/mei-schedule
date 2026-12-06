@@ -258,11 +258,11 @@ function TimelineView({ instances }: TimelineViewProps) {
                   key={evt.instanceId}
                   type="button"
                   onClick={() => selectEvent(evt.masterEventId, evt.occurrenceDate)}
-                  className={`px-2.5 py-1 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition-transform hover:-translate-y-0.5 ${palette.surfaceClass} ${palette.borderClass}`}
+                  className={`max-w-full min-w-0 px-2.5 py-1 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition-transform hover:-translate-y-0.5 ${palette.surfaceClass} ${palette.borderClass}`}
                 >
-                  <span className={`w-2 h-2 rounded-full ${palette.dotClass}`} />
-                  <span>{evt.title}</span>
-                  <span className={`px-1.5 py-0.5 rounded-md text-[10px] ${palette.badgeClass}`}>
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${palette.dotClass}`} />
+                  <span className="schedule-title-wrap min-w-0 text-left">{evt.title}</span>
+                  <span className={`px-1.5 py-0.5 rounded-md text-[10px] shrink-0 ${palette.badgeClass}`}>
                     {evt.categoryTag}
                   </span>
                 </button>
@@ -398,7 +398,7 @@ function TimelineView({ instances }: TimelineViewProps) {
                                 <button
                                   type="button"
                                   onClick={() => selectEvent(evt.masterEventId, evt.occurrenceDate)}
-                                  className="mt-0.5 text-left text-sm sm:text-[15px] font-extrabold leading-snug hover:underline block w-full"
+                                  className="mt-0.5 text-left text-sm sm:text-[15px] font-extrabold leading-snug hover:underline block w-full min-w-0 schedule-title-wrap"
                                 >
                                   <span className={`um-strike-sweep ${isCompleted ? 'is-done' : ''}`}>
                                     {evt.title}

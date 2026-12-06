@@ -192,9 +192,11 @@ export default function SmartRescheduleDrawer() {
                       ))}
                     </select>
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-[var(--text-muted)]">預計延誤時間：</span>
-                    <div className="flex items-center gap-1">
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                    <span className="font-bold text-[var(--text-muted)] whitespace-nowrap shrink-0">
+                      預計延誤時間：
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
                       {[15, 30, 45, 60].map((m) => (
                         <button
                           key={m}

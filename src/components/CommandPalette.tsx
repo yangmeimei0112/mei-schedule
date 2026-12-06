@@ -58,6 +58,7 @@ export default function CommandPalette() {
         run: () => setSidebarOpen(!sidebarOpen)
       },
       { id: 'cmd-view-day', label: '切換至單日時間軸視角', icon: 'clock', run: () => setViewMode('day') },
+      { id: 'cmd-view-3day', label: '切換至三日視角', icon: 'columns-3', run: () => setViewMode('3day') },
       { id: 'cmd-view-week', label: '切換至週視圖時間網格', icon: 'calendar-range', run: () => setViewMode('week') },
       { id: 'cmd-view-month', label: '切換至月總覽', icon: 'calendar-days', run: () => setViewMode('month') },
       { id: 'cmd-view-agenda', label: '切換至清單視角', icon: 'list-todo', run: () => setViewMode('agenda') },

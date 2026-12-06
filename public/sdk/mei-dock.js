@@ -582,13 +582,12 @@
     }
   }
 
-  // Suppress DOM dock in Electron #/tray mini-widget while keeping window.MeiStudioSSO & MeiStudioDock active
+  // Suppress DOM dock in Electron #/tray mini-widget while keeping window.MeiStudioSSO, MeiStudioDock & hashchange listener active
   if (isTrayRoute()) {
     const existingTrayDock = document.getElementById('mei-studio-dock-root');
     if (existingTrayDock) existingTrayDock.remove();
     const existingTrayTab = document.getElementById('mei-dock-edge-tab');
     if (existingTrayTab) existingTrayTab.remove();
-    return;
   }
 
   // Guard against duplicate DOM dock mount

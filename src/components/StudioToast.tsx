@@ -39,7 +39,7 @@ export function StudioToast({ toast, onDismiss, elevated = true }: StudioToastPr
         elevated
           ? 'bottom-36 sm:bottom-24 md:bottom-24 max-md:bottom-36'
           : 'bottom-20 md:bottom-6'
-      } left-4 right-4 sm:left-auto sm:right-6 mx-auto w-fit max-w-[calc(100vw-2rem)] sm:max-w-md z-50 inline-flex items-center gap-2.5 px-4 py-3 rounded-full bg-sky-100/95 dark:bg-sky-950/95 text-slate-900 dark:text-white border border-sky-300/80 dark:border-sky-400/40 shadow-xl shadow-sky-950/10 dark:shadow-sky-950/50 backdrop-blur-md sm:backdrop-blur-xl text-xs font-semibold select-none cursor-pointer ${
+      } left-4 right-4 sm:left-auto sm:right-6 mx-auto w-fit max-w-[calc(100vw-2rem)] sm:max-w-md z-50 inline-flex items-center gap-2.5 px-4 py-3 rounded-full overflow-hidden bg-sky-100/95 dark:bg-sky-950/95 text-slate-900 dark:text-white border border-sky-300/80 dark:border-sky-400/40 shadow-xl shadow-sky-950/10 dark:shadow-sky-950/50 backdrop-blur-md sm:backdrop-blur-xl text-xs font-semibold select-none cursor-pointer ${
         toast.isExiting ? 'toast-slide-exit' : 'toast-spring-enter'
       }`}
     >
@@ -51,7 +51,7 @@ export function StudioToast({ toast, onDismiss, elevated = true }: StudioToastPr
       </span>
       <span
         key={`toast-msg-${toast.message}-${toast.timestamp || 0}`}
-        className="toast-content-fade tracking-wide break-words"
+        className="toast-content-fade tracking-wide min-w-0 flex-1 [overflow-wrap:anywhere] line-clamp-2"
       >
         {toast.message}
       </span>
@@ -61,8 +61,8 @@ export function StudioToast({ toast, onDismiss, elevated = true }: StudioToastPr
           data-testid="studio-toast-action-btn"
           onClick={(e) => {
             e.stopPropagation();
-            toast.onAction?.();
             onDismiss();
+            toast.onAction?.();
           }}
           className="ml-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-600 hover:bg-sky-700 text-white dark:bg-sky-500 dark:hover:bg-sky-400 dark:text-slate-950 text-[11px] font-bold shrink-0 transition-colors"
         >

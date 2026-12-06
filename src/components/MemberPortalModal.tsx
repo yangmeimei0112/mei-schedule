@@ -701,7 +701,7 @@ export default function MemberPortalModal({
 
             {/* Tab 2: Email + Password Login */}
             {authTab === 'login' && (
-              <form onSubmit={handleEmailPasswordLogin} className="space-y-4">
+              <form onSubmit={handleEmailPasswordLogin} noValidate className="space-y-4">
                 <div className="space-y-1.5">
                   <label
                     htmlFor="member-email-input"
@@ -798,7 +798,7 @@ export default function MemberPortalModal({
 
             {/* Tab 3: Standard Registration with Math Captcha */}
             {authTab === 'register' && (
-              <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+              <form onSubmit={handleRegisterSubmit} noValidate className="space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label
