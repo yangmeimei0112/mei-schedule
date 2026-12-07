@@ -46,10 +46,13 @@ function TimelineView({ instances }: TimelineViewProps) {
 
   const {
     pendingRecurringEvent,
+    pendingRecurringHoldId,
+    exitingRecurringInstanceId,
     canDeleteEvent,
     requestDeleteEvent,
     confirmRecurringDelete,
-    cancelRecurringDelete
+    cancelRecurringDelete,
+    completeRecurringExit
   } = useEventQuickDelete();
 
   const [dragOverHour, setDragOverHour] = useState<number | null>(null);
@@ -342,8 +345,12 @@ function TimelineView({ instances }: TimelineViewProps) {
                       swipeId={evt.instanceId}
                       testIdKey={`timeline-${evt.masterEventId}-${evt.occurrenceDate}`}
                       disabled={!deletable}
+                      deferExit={Boolean(evt.recurrenceRule)}
+                      holdOpen={pendingRecurringHoldId === evt.instanceId}
+                      externalExit={exitingRecurringInstanceId === evt.instanceId}
+                      onExternalExitComplete={() => completeRecurringExit(evt.instanceId)}
                       radiusClass="rounded-[var(--block-radius)]"
-                      onDeleteRequest={() => requestDeleteEvent(evt)}
+                      onDeleteRequest={(meta) => requestDeleteEvent(evt, meta)}
                     >
                       <article
                         data-testid={`timeline-event-${evt.masterEventId}`}

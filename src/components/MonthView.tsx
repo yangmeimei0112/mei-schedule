@@ -35,10 +35,13 @@ function MonthView({ instances }: MonthViewProps) {
 
   const {
     pendingRecurringEvent,
+    pendingRecurringHoldId,
+    exitingRecurringInstanceId,
     canDeleteEvent,
     requestDeleteEvent,
     confirmRecurringDelete,
-    cancelRecurringDelete
+    cancelRecurringDelete,
+    completeRecurringExit
   } = useEventQuickDelete();
 
   const todayKey = formatLocalDate(new Date(), 0);
@@ -250,8 +253,12 @@ function MonthView({ instances }: MonthViewProps) {
                     swipeId={evt.instanceId}
                     testIdKey={`month-${evt.masterEventId}-${evt.occurrenceDate}`}
                     disabled={!deletable}
+                    deferExit={Boolean(evt.recurrenceRule)}
+                    holdOpen={pendingRecurringHoldId === evt.instanceId}
+                    externalExit={exitingRecurringInstanceId === evt.instanceId}
+                    onExternalExitComplete={() => completeRecurringExit(evt.instanceId)}
                     radiusClass="rounded-2xl"
-                    onDeleteRequest={() => requestDeleteEvent(evt)}
+                    onDeleteRequest={(meta) => requestDeleteEvent(evt, meta)}
                   >
                     <div
                       className={`group p-3 rounded-2xl border flex items-start gap-2.5 transition-transform hover:-translate-y-0.5 ${palette.surfaceClass} ${palette.borderClass}`}

@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LucideIcon } from './BrandMark';
 import { triggerLightHaptic } from '../services/notificationBridge';
+import { prefersReducedMotion } from '../utils/uiMomentsMotion';
 
 // ============================================================================
 // Swipe-to-Delete Gesture Constants (60/120fps GPU translate3d)
@@ -17,6 +18,12 @@ export const SWIPE_SNAP_OPEN_PX = 36;
 
 /** Leftward drag fraction of card width required to arm full-swipe auto-delete */
 export const SWIPE_DEEP_DELETE_RATIO = 0.65;
+
+/** Phase 1 duration (ms): foreground card glides smoothly off the left edge (-108%) */
+export const SWIPE_EXIT_SLIDE_MS = 220;
+
+/** Phase 2 duration (ms): outer card shell collapses height & margins smoothly to 0 */
+export const SWIPE_EXIT_COLLAPSE_MS = 180;
 
 /** Gap (px) between the sliding card's right edge and the floating rose-red delete pill */
 const REVEAL_PILL_GAP = 8;
@@ -79,6 +86,10 @@ export const SwipeRevealGroup = React.memo(function SwipeRevealGroup({
   );
 });
 
+export interface SwipeDeleteTriggerMeta {
+  trigger: 'tap' | 'deep-swipe';
+}
+
 export interface SwipeableEventCardProps {
   /** Unique identifier per rendered occurrence (e.g. evt.instanceId) */
   swipeId: string;
@@ -88,8 +99,16 @@ export interface SwipeableEventCardProps {
   disabled?: boolean;
   /** Border radius class matching the inner card so the floating rose pill harmonizes cleanly */
   radiusClass?: string;
+  /** Defer slide-out exit on deep-swipe (e.g. recurring events needing confirmation modal first) */
+  deferExit?: boolean;
+  /** Hold the card gently revealed while a recurring delete confirmation dialog is open */
+  holdOpen?: boolean;
+  /** Externally trigger the two-phase slide-left + collapse exit after recurring confirmation */
+  externalExit?: boolean;
+  /** Called once externalExit animation finishes so caller can commit deletion cleanly */
+  onExternalExitComplete?: () => void;
   /** Invoked when user taps the revealed delete pill or releases past the 65% deep-swipe threshold */
-  onDeleteRequest: () => void;
+  onDeleteRequest: (meta?: SwipeDeleteTriggerMeta) => void;
   deleteLabel?: string;
   armedLabel?: string;
   className?: string;
@@ -99,7 +118,7 @@ export interface SwipeableEventCardProps {
 /**
  * High-performance two-stage swipe-to-delete card wrapper:
  * 1. Light swipe (>= 36px): snaps open at -88px revealing a floating rose-red "移除" button (0 red bleed-through behind translucent cards!).
- * 2. Deep swipe (>= 65% width): expands the rose pill seamlessly with haptic feedback and "放開移除" cue; releasing triggers immediate delete.
+ * 2. Deep swipe (>= 65% width): expands the rose pill seamlessly with haptic feedback and "放開移除" cue; releasing glides the card smoothly off the left edge (-108%) then collapses height before committing deletion.
  * 3. Zero React re-renders while dragging: directly mutates GPU translate3d & pill width via DOM refs.
  */
 function SwipeableEventCard({
@@ -107,6 +126,10 @@ function SwipeableEventCard({
   testIdKey,
   disabled = false,
   radiusClass = 'rounded-2xl',
+  deferExit = false,
+  holdOpen = false,
+  externalExit = false,
+  onExternalExitComplete,
   onDeleteRequest,
   deleteLabel = '移除',
   armedLabel = '放開移除',
@@ -116,6 +139,7 @@ function SwipeableEventCard({
   const groupCtx = useContext(SwipeRevealGroupContext);
   const [localOpen, setLocalOpen] = useState(false);
   const [isArmed, setIsArmed] = useState(false);
+  const [exitPhase, setExitPhase] = useState<'none' | 'slide' | 'collapse'>('none');
 
   const isRevealed = groupCtx ? groupCtx.openSwipeId === swipeId : localOpen;
   const setRevealed = useCallback(
@@ -133,6 +157,15 @@ function SwipeableEventCard({
   const foregroundRef = useRef<HTMLDivElement>(null);
   const actionRef = useRef<HTMLDivElement>(null);
   const suppressClickUntilRef = useRef(0);
+  const exitingRef = useRef(false);
+  const slideTimerRef = useRef<number | null>(null);
+  const collapseTimerRef = useRef<number | null>(null);
+  const wasHeldOpenRef = useRef(false);
+  const onDeleteRequestRef = useRef(onDeleteRequest);
+  const onExternalExitCompleteRef = useRef(onExternalExitComplete);
+
+  onDeleteRequestRef.current = onDeleteRequest;
+  onExternalExitCompleteRef.current = onExternalExitComplete;
 
   const dragRef = useRef<{
     active: boolean;
@@ -153,6 +186,23 @@ function SwipeableEventCard({
     cardWidth: 320,
     hapticFired: false
   });
+
+  const clearExitTimers = useCallback(() => {
+    if (slideTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(slideTimerRef.current);
+      slideTimerRef.current = null;
+    }
+    if (collapseTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearExitTimers();
+    };
+  }, [clearExitTimers]);
 
   const applyVisualOffset = useCallback((offsetPx: number, swiping: boolean) => {
     const fg = foregroundRef.current;
@@ -179,24 +229,122 @@ function SwipeableEventCard({
     }
   }, []);
 
-  // Sync resting visual position when revealed state changes externally (e.g. another card opens or outside click)
+  /**
+   * Two-phase native slide-left + height-collapse exit choreography:
+   * - Phase 1 (220ms): glide foreground smoothly from current offset to -108% & fade out while rose pill sweeps across and fades.
+   * - Phase 2 (180ms): lock measured shell height then collapse max-height & vertical margins to 0px so siblings glide up smoothly.
+   * - Respects prefers-reduced-motion: reduce (0ms instant deletion).
+   */
+  const runSlideAndCollapseExit = useCallback(
+    (onComplete: () => void) => {
+      if (exitingRef.current) return;
+      exitingRef.current = true;
+      setIsArmed(false);
+      setRevealed(false);
+
+      if (prefersReducedMotion()) {
+        onComplete();
+        return;
+      }
+
+      clearExitTimers();
+      setExitPhase('slide');
+
+      const shell = shellRef.current;
+      const fg = foregroundRef.current;
+      const action = actionRef.current;
+
+      if (shell) {
+        shell.style.pointerEvents = 'none';
+      }
+
+      if (fg) {
+        fg.classList.remove('is-swiping');
+        // Commit starting release transform before enabling transition so card glides cleanly from finger release point
+        void fg.offsetWidth;
+        fg.classList.add('swipe-card-exiting-slide');
+        fg.style.transform = 'translate3d(-108%, 0, 0)';
+        fg.style.opacity = '0';
+      }
+
+      if (action) {
+        action.classList.remove('is-swiping');
+        void action.offsetWidth;
+        action.classList.add('swipe-card-exiting-slide');
+        action.style.width = '100%';
+        action.style.opacity = '0';
+        action.style.pointerEvents = 'none';
+      }
+
+      if (typeof window === 'undefined') {
+        onComplete();
+        return;
+      }
+
+      slideTimerRef.current = window.setTimeout(() => {
+        slideTimerRef.current = null;
+        setExitPhase('collapse');
+
+        if (shell) {
+          const measuredHeight = Math.max(48, shell.offsetHeight || 0);
+          shell.style.maxHeight = `${measuredHeight}px`;
+          void shell.offsetHeight;
+          shell.classList.add('swipe-card-exiting-collapse');
+          shell.style.maxHeight = '0px';
+        }
+
+        collapseTimerRef.current = window.setTimeout(() => {
+          collapseTimerRef.current = null;
+          onComplete();
+        }, SWIPE_EXIT_COLLAPSE_MS);
+      }, SWIPE_EXIT_SLIDE_MS);
+    },
+    [clearExitTimers, setRevealed]
+  );
+
+  // Sync resting visual position when revealed / holdOpen state changes externally
   useEffect(() => {
+    if (exitingRef.current || externalExit) return;
     if (dragRef.current.active && dragRef.current.direction === 'horizontal') return;
     if (disabled) {
       applyVisualOffset(0, false);
       setIsArmed(false);
       return;
     }
+
+    if (holdOpen) {
+      wasHeldOpenRef.current = true;
+      dragRef.current.offset = SWIPE_REVEAL_WIDTH;
+      applyVisualOffset(SWIPE_REVEAL_WIDTH, false);
+      return;
+    }
+
+    if (wasHeldOpenRef.current) {
+      wasHeldOpenRef.current = false;
+      dragRef.current.offset = 0;
+      applyVisualOffset(0, false);
+      setRevealed(false);
+      return;
+    }
+
     const targetOffset = isRevealed ? SWIPE_REVEAL_WIDTH : 0;
     dragRef.current.offset = targetOffset;
     applyVisualOffset(targetOffset, false);
     if (!isRevealed) {
       setIsArmed(false);
     }
-  }, [isRevealed, disabled, applyVisualOffset]);
+  }, [isRevealed, holdOpen, externalExit, disabled, applyVisualOffset, setRevealed]);
+
+  // Trigger two-phase slide-left exit when recurring delete confirmation approves a deep-swiped card
+  useEffect(() => {
+    if (!externalExit || exitingRef.current) return;
+    runSlideAndCollapseExit(() => {
+      onExternalExitCompleteRef.current?.();
+    });
+  }, [externalExit, runSlideAndCollapseExit]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (disabled || e.touches.length !== 1) return;
+    if (disabled || exitingRef.current || holdOpen || e.touches.length !== 1) return;
     const touch = e.touches[0];
     const measuredWidth = shellRef.current?.offsetWidth || 320;
     dragRef.current = {
@@ -213,7 +361,7 @@ function SwipeableEventCard({
 
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     const d = dragRef.current;
-    if (!d.active || disabled || e.touches.length !== 1) return;
+    if (!d.active || disabled || exitingRef.current || e.touches.length !== 1) return;
     const touch = e.touches[0];
     const dx = touch.clientX - d.startX;
     const dy = touch.clientY - d.startY;
@@ -271,17 +419,25 @@ function SwipeableEventCard({
     d.direction = 'none';
     d.hapticFired = false;
 
-    if (!wasHorizontal) return;
+    if (!wasHorizontal || exitingRef.current) return;
 
     suppressClickUntilRef.current = Date.now() + 280;
 
     if (finalOffset >= deepThreshold) {
       // Deep-swipe auto-delete triggered!
-      d.offset = 0;
-      setIsArmed(false);
-      setRevealed(false);
-      applyVisualOffset(0, false);
-      onDeleteRequest();
+      if (deferExit) {
+        // Recurring event: keep card gently held at revealed width while confirmation modal decides
+        d.offset = SWIPE_REVEAL_WIDTH;
+        setIsArmed(false);
+        applyVisualOffset(SWIPE_REVEAL_WIDTH, false);
+        onDeleteRequestRef.current({ trigger: 'deep-swipe' });
+        return;
+      }
+
+      // Single event: glide smoothly off the left edge & collapse height (never snap back to 0!)
+      runSlideAndCollapseExit(() => {
+        onDeleteRequestRef.current({ trigger: 'deep-swipe' });
+      });
       return;
     }
 
@@ -299,6 +455,11 @@ function SwipeableEventCard({
   };
 
   const handleForegroundClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (exitingRef.current || holdOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (Date.now() < suppressClickUntilRef.current) {
       e.preventDefault();
       e.stopPropagation();
@@ -313,12 +474,22 @@ function SwipeableEventCard({
 
   const handleDeleteClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
+    if (exitingRef.current) return;
     setRevealed(false);
     applyVisualOffset(0, false);
-    onDeleteRequest();
+    onDeleteRequestRef.current({ trigger: 'tap' });
   };
 
-  const swipeState = isArmed ? 'armed' : isRevealed ? 'revealed' : 'closed';
+  const swipeState =
+    exitPhase !== 'none'
+      ? 'exiting'
+      : holdOpen
+        ? 'pending-confirm'
+        : isArmed
+          ? 'armed'
+          : isRevealed
+            ? 'revealed'
+            : 'closed';
   const keySlug = testIdKey || swipeId;
 
   return (
@@ -327,6 +498,7 @@ function SwipeableEventCard({
       data-testid={`swipe-card-${keySlug}`}
       data-swipe-card-id={swipeId}
       data-swipe-state={swipeState}
+      data-swipe-exit-phase={exitPhase}
       className={`swipe-card-shell relative overflow-hidden ${radiusClass} ${className}`}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
@@ -341,7 +513,7 @@ function SwipeableEventCard({
             isArmed ? 'swipe-delete-pill-armed' : ''
           }`}
           style={{ width: 0, opacity: 0, pointerEvents: 'none' }}
-          aria-hidden={!isRevealed && !isArmed}
+          aria-hidden={!isRevealed && !isArmed && !holdOpen}
         >
           <button
             type="button"

@@ -32,10 +32,13 @@ function AgendaListView({ instances }: AgendaListViewProps) {
 
   const {
     pendingRecurringEvent,
+    pendingRecurringHoldId,
+    exitingRecurringInstanceId,
     canDeleteEvent,
     requestDeleteEvent,
     confirmRecurringDelete,
-    cancelRecurringDelete
+    cancelRecurringDelete,
+    completeRecurringExit
   } = useEventQuickDelete();
 
   const [filter, setFilter] = useState<AgendaFilter>('all');
@@ -204,8 +207,12 @@ function AgendaListView({ instances }: AgendaListViewProps) {
                         swipeId={evt.instanceId}
                         testIdKey={`agenda-${evt.masterEventId}-${evt.occurrenceDate}`}
                         disabled={!deletable}
+                        deferExit={Boolean(evt.recurrenceRule)}
+                        holdOpen={pendingRecurringHoldId === evt.instanceId}
+                        externalExit={exitingRecurringInstanceId === evt.instanceId}
+                        onExternalExitComplete={() => completeRecurringExit(evt.instanceId)}
                         radiusClass="rounded-2xl"
-                        onDeleteRequest={() => requestDeleteEvent(evt)}
+                        onDeleteRequest={(meta) => requestDeleteEvent(evt, meta)}
                       >
                         <div
                           className={`group p-3 rounded-2xl border flex items-center gap-3 ${palette.surfaceClass} ${palette.borderClass} ${

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mei-schedule-cache-v1.6.2';
+const CACHE_NAME = 'mei-schedule-cache-v1.6.3';
 const APP_SHELL_URLS = [
   '/',
   '/index.html',

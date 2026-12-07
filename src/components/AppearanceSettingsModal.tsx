@@ -404,7 +404,7 @@ export default function AppearanceSettingsModal() {
             data-testid="app-version-badge"
             className="font-mono font-bold px-2 py-0.5 rounded-full theme-accent-soft border"
           >
-            v1.6.2
+            v1.6.3
           </span>
         </div>
       </div>

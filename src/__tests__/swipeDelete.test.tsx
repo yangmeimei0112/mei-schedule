@@ -442,4 +442,136 @@ describe('v1.5.5 Two-Stage Swipe-to-Delete, Recurring Scope Sheet, Desktop Hover
     swipeElement(monthSharedCard, { startX: 300, endX: 40 });
     expect(monthSharedCard).toHaveAttribute('data-swipe-state', 'closed');
   });
+
+  it('v1.6.3 deep-swipe two-phase exit: glides left to -108% then collapses height before removing, while tap delete remains immediate', async () => {
+    const now = new Date();
+    const todayKey = formatLocalDate(now);
+    await seedSwipeTestFixture(now);
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_STUDY}`)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('view-tab-agenda'));
+    await waitFor(() => expect(screen.getByTestId('agenda-list-view')).toBeInTheDocument());
+
+    // 1. Deep-swipe release on single event enters Phase 1 (slide) immediately without snapping back to 0
+    const studyCard = screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`);
+    const studyForeground = studyCard.querySelector('.swipe-card-foreground') as HTMLElement;
+    expect(studyForeground).not.toBeNull();
+
+    swipeElement(studyCard, { startX: 300, endX: 40, release: false });
+    expect(studyCard).toHaveAttribute('data-swipe-state', 'armed');
+    fireEvent.touchEnd(studyCard, { changedTouches: [{ clientX: 40, clientY: 100 }] });
+
+    expect(studyCard).toHaveAttribute('data-swipe-state', 'exiting');
+    expect(studyCard).toHaveAttribute('data-swipe-exit-phase', 'slide');
+    expect(studyForeground.style.transform).toBe('translate3d(-108%, 0, 0)');
+    expect(studyForeground.style.opacity).toBe('0');
+    expect(studyForeground.classList.contains('swipe-card-exiting-slide')).toBe(true);
+    // Card is still mounted during Phase 1 (not instantaneously deleted)
+    expect(screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`)).toBeInTheDocument();
+
+    // Transitions into Phase 2 (collapse) before unmounting
+    await waitFor(() => {
+      const el = screen.queryByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`);
+      if (el) {
+        expect(el).toHaveAttribute('data-swipe-exit-phase', 'collapse');
+        expect(el.style.maxHeight).toBe('0px');
+        expect(el.classList.contains('swipe-card-exiting-collapse')).toBe(true);
+      }
+    });
+
+    // After collapse finishes, event is removed & Undo Toast appears; Undo restores clean closed state
+    await waitFor(() => {
+      expect(screen.queryByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`)).toBeNull();
+      expect(screen.getByTestId('studio-toast')).toHaveTextContent('系統架構閱讀與筆記整理');
+    });
+
+    fireEvent.click(screen.getByTestId('studio-toast-action-btn'));
+    await waitFor(() => {
+      const restored = screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`);
+      expect(restored).toHaveAttribute('data-swipe-state', 'closed');
+      expect(restored).toHaveAttribute('data-swipe-exit-phase', 'none');
+    });
+
+    // 2. Light swipe -> tap rose-red delete pill remains immediate (no two-phase exiting delay)
+    const deepWorkCard = screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_DEEP_WORK}-${todayKey}`);
+    swipeElement(deepWorkCard, { startX: 260, endX: 190 });
+    expect(deepWorkCard).toHaveAttribute('data-swipe-state', 'revealed');
+    fireEvent.click(screen.getByTestId(`swipe-delete-btn-agenda-${SWIPE_EVT_DEEP_WORK}-${todayKey}`));
+    expect(screen.queryByTestId(`swipe-card-agenda-${SWIPE_EVT_DEEP_WORK}-${todayKey}`)).toBeNull();
+  });
+
+  it('v1.6.3 recurring event deep-swipe holds card open during modal, springs back on cancel, and runs two-phase exit upon confirm', async () => {
+    const now = new Date();
+    const todayKey = formatLocalDate(now);
+    await seedSwipeTestFixture(now);
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_WORKOUT}`)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('view-tab-agenda'));
+    await waitFor(() => expect(screen.getByTestId('agenda-list-view')).toBeInTheDocument());
+
+    const workoutTestId = `swipe-card-agenda-${SWIPE_EVT_WORKOUT}-${todayKey}`;
+    const workoutCard = screen.getByTestId(workoutTestId);
+
+    // 1. Deep swipe holds card open in pending-confirm while modal is open
+    swipeElement(workoutCard, { startX: 300, endX: 40 });
+    expect(await screen.findByTestId('recurring-delete-modal')).toBeInTheDocument();
+    expect(workoutCard).toHaveAttribute('data-swipe-state', 'pending-confirm');
+
+    // 2. Canceling modal smoothly returns card to closed without deleting
+    fireEvent.click(screen.getByTestId('recurring-delete-cancel-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('recurring-delete-modal')).toBeNull();
+      expect(screen.getByTestId(workoutTestId)).toHaveAttribute('data-swipe-state', 'closed');
+    });
+
+    // 3. Re-swiping & confirming single scope runs two-phase slide-left exit then removes
+    swipeElement(screen.getByTestId(workoutTestId), { startX: 300, endX: 40 });
+    expect(await screen.findByTestId('recurring-delete-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('recurring-delete-scope-single'));
+
+    // Modal closes immediately and card enters two-phase exiting slide
+    expect(screen.queryByTestId('recurring-delete-modal')).toBeNull();
+    const exitingCard = screen.getByTestId(workoutTestId);
+    expect(exitingCard).toHaveAttribute('data-swipe-state', 'exiting');
+    expect(exitingCard).toHaveAttribute('data-swipe-exit-phase', 'slide');
+
+    await waitFor(() => {
+      expect(screen.queryByTestId(workoutTestId)).toBeNull();
+      expect(screen.getByTestId('studio-toast')).toHaveTextContent('已移除單次行程');
+    });
+  });
+
+  it('v1.6.3 reduced-motion deep-swipe removes immediately without animation delay', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false
+    })) as unknown as typeof window.matchMedia;
+
+    try {
+      const now = new Date();
+      const todayKey = formatLocalDate(now);
+      await seedSwipeTestFixture(now);
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId(`timeline-event-${SWIPE_EVT_STUDY}`)).toBeInTheDocument());
+
+      fireEvent.click(screen.getByTestId('view-tab-agenda'));
+      await waitFor(() => expect(screen.getByTestId('agenda-list-view')).toBeInTheDocument());
+
+      const studyCard = screen.getByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`);
+      swipeElement(studyCard, { startX: 300, endX: 40 });
+      // Instant synchronous removal under prefers-reduced-motion: reduce
+      expect(screen.queryByTestId(`swipe-card-agenda-${SWIPE_EVT_STUDY}-${todayKey}`)).toBeNull();
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });
