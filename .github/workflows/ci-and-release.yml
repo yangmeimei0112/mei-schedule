@@ -7,6 +7,15 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Target Git tag to publish or attach five-platform assets (e.g. v1.6.1)'
+        required: false
+        default: ''
+      source_run_id:
+        description: 'Completed workflow run ID whose artifacts should be attached without rebuilding'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -52,7 +61,7 @@ jobs:
   build-windows:
     name: Build Windows Installer (.exe)
     needs: ci
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.source_run_id == '')
     runs-on: windows-latest
     permissions:
       contents: read
@@ -92,7 +101,7 @@ jobs:
   build-macos:
     name: Build macOS Disk Image (.dmg)
     needs: ci
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.source_run_id == '')
     runs-on: macos-latest
     permissions:
       contents: read
@@ -127,7 +136,7 @@ jobs:
   build-android:
     name: Build Android APK (Capacitor 6)
     needs: ci
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.source_run_id == '')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -186,7 +195,7 @@ jobs:
   package-ios-project:
     name: Package iOS Xcode Project (Capacitor 6)
     needs: ci
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.source_run_id == '')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -209,3 +218,80 @@ jobs:
         with:
           name: meischedule-ios-xcode-project
           path: meischedule-ios-xcode-project.tar.gz
+
+  publish-release:
+    name: Publish GitHub Release Assets (Five Platforms)
+    needs: [ci, build-windows, build-macos, build-android, package-ios-project]
+    if: >-
+      ${{ !cancelled() && (
+        (startsWith(github.ref, 'refs/tags/v') &&
+         needs.ci.result == 'success' &&
+         needs.build-windows.result == 'success' &&
+         needs.build-macos.result == 'success' &&
+         needs.build-android.result == 'success' &&
+         needs.package-ios-project.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' &&
+         inputs.release_tag != '' &&
+         inputs.source_run_id != '' &&
+         needs.ci.result == 'success')
+      ) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download artifacts from current run
+        if: ${{ inputs.source_run_id == '' }}
+        uses: actions/download-artifact@v6
+        with:
+          path: release-artifacts
+
+      - name: Download artifacts from verified source run
+        if: ${{ inputs.source_run_id != '' }}
+        uses: actions/download-artifact@v6
+        with:
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release-artifacts
+
+      - name: Stage five-platform binaries and SHA-256 checksums
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
+            echo "Invalid release tag format: $TAG" >&2
+            exit 1
+          fi
+          VER="${TAG#v}"
+          mkdir -p release-upload
+
+          cp release-artifacts/meischedule-windows-exe/*.exe release-upload/
+          cp release-artifacts/meischedule-macos-dmg/*.dmg release-upload/
+          cp release-artifacts/meischedule-android-apk/*.apk "release-upload/MeiSchedule-${VER}-android-debug.apk"
+          cp release-artifacts/meischedule-ios-xcode-project/*.tar.gz "release-upload/meischedule-ios-xcode-project-${TAG}.tar.gz"
+          tar -czf "release-upload/meischedule-web-dist-${TAG}.tar.gz" -C release-artifacts meischedule-web-dist
+
+          cp release-artifacts/meischedule-windows-exe/SHA256SUMS.txt release-upload/SHA256SUMS-windows.txt
+          cp release-artifacts/meischedule-macos-dmg/SHA256SUMS.txt release-upload/SHA256SUMS-macos.txt
+          cp release-artifacts/meischedule-android-apk/SHA256SUMS.txt release-upload/SHA256SUMS-android.txt
+
+          (cd release-upload && sha256sum *.exe *.dmg *.apk *.tar.gz > SHA256SUMS-all.txt)
+          ls -lh release-upload
+
+      - name: Publish or attach assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if ! gh release view "$TAG" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "${GITHUB_REPOSITORY}" --title "咩時光 MeiSchedule ${TAG}" --generate-notes
+          fi
+          gh release upload "$TAG" -R "${GITHUB_REPOSITORY}" release-upload/* --clobber
+          gh release view "$TAG" -R "${GITHUB_REPOSITORY}" --json tagName,isDraft,url,assets -q '{tag:.tagName,draft:.isDraft,url:.url,assets:[.assets[].name]}'
+
