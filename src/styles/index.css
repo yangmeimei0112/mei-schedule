@@ -1946,6 +1946,97 @@ body.tray-route #mei-dock-edge-tab {
   }
 }
 
+/* ==========================================================================
+   全側頁抽屜滑動收合與主畫面安全帶邊緣開啟 GPU 狀態樣式 (60/120fps translate3d)
+   ========================================================================== */
+.drawer-swipe-horizontal {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+.drawer-swipe-sheet {
+  overscroll-behavior: contain;
+}
+
+[data-drawer-drag-handle="true"] {
+  touch-action: none;
+}
+
+.drawer-is-swiping,
+html.theme-transitioning .drawer-is-swiping,
+html.color-mode-transitioning .drawer-is-swiping {
+  animation: none !important;
+  transition: none !important;
+  user-select: none;
+}
+
+.drawer-is-exiting,
+html.theme-transitioning .drawer-is-exiting,
+html.color-mode-transitioning .drawer-is-exiting {
+  animation: none !important;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 180ms ease !important;
+}
+
+.drawer-is-bouncing,
+html.theme-transitioning .drawer-is-bouncing,
+html.color-mode-transitioning .drawer-is-bouncing {
+  animation: none !important;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 220ms ease !important;
+}
+
+.drawer-backdrop-swiping,
+html.theme-transitioning .drawer-backdrop-swiping,
+html.color-mode-transitioning .drawer-backdrop-swiping {
+  animation: none !important;
+  transition: none !important;
+}
+
+.drawer-swipe-settled {
+  animation: none !important;
+}
+
+.edge-swipe-cue {
+  position: fixed;
+  top: calc(50% - 28px);
+  left: 6px;
+  z-index: 45;
+  width: 6px;
+  height: 56px;
+  border-radius: 9999px;
+  background: var(--accent-primary);
+  box-shadow: 0 0 12px var(--accent-ring);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0px, 0px, 0px) scaleY(0.72);
+  will-change: transform, opacity;
+  transition: opacity 140ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.edge-swipe-cue[data-edge-active="true"] {
+  transition: none;
+}
+
+.edge-swipe-cue[data-edge-ready="true"] {
+  box-shadow: 0 0 16px var(--accent-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer-is-exiting,
+  html.theme-transitioning .drawer-is-exiting,
+  html.color-mode-transitioning .drawer-is-exiting,
+  .drawer-is-bouncing,
+  html.theme-transitioning .drawer-is-bouncing,
+  html.color-mode-transitioning .drawer-is-bouncing {
+    transition: none !important;
+  }
+
+  .edge-swipe-cue {
+    display: none !important;
+  }
+}
+
 /* 細緻捲軸樣式（跟隨當前主題色） */
 ::-webkit-scrollbar {
   width: 8px;

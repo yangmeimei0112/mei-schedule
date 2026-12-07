@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LucideIcon } from './BrandMark';
 import { parseLocalDateKey } from '../services/recurrenceEngine';
 import { proposeAutoFill, proposeSmartPush } from '../services/smartScheduler';
 import { useScheduleStore } from '../store/useScheduleStore';
 import type { ScheduleProposal, SmartProposalResult } from '../types/schedule';
+import { useDrawerSwipeDismiss } from '../utils/useDrawerSwipeGesture';
 import { useBackdropDismissGuard, useElasticTabMarker } from '../utils/uiMomentsMotion';
 
 function formatShortTime(iso: string | null): string {
@@ -34,6 +35,19 @@ export default function SmartRescheduleDrawer() {
   const [unscheduledNotes, setUnscheduledNotes] = useState<SmartProposalResult['unscheduledItems']>([]);
   const backdropGuard = useBackdropDismissGuard(closeModal);
   const modeTabMarker = useElasticTabMarker(mode, [activeModal]);
+  const drawerPanelRef = useRef<HTMLDivElement>(null);
+  const drawerBackdropRef = useRef<HTMLDivElement>(null);
+  const drawerScrollRef = useRef<HTMLDivElement>(null);
+  const isDrawerOpen = activeModal === 'smart';
+  const { panelHandlers, backdropHandlers } = useDrawerSwipeDismiss({
+    isOpen: isDrawerOpen,
+    direction: 'right-or-down',
+    enabled: isDrawerOpen,
+    panelRef: drawerPanelRef,
+    backdropRef: drawerBackdropRef,
+    scrollContainerRef: drawerScrollRef,
+    onDismiss: closeModal
+  });
 
   const timedScheduledEvents = useMemo(
     () =>
@@ -87,18 +101,40 @@ export default function SmartRescheduleDrawer() {
   return (
     <div
       data-testid="smart-reschedule-drawer"
-      className="um-backdrop-enter fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-slate-950/45 backdrop-blur-sm"
-      {...backdropGuard}
+      className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end"
     >
       <div
+        ref={drawerBackdropRef}
+        aria-hidden="true"
+        data-testid="smart-drawer-backdrop"
+        {...backdropGuard}
+        {...backdropHandlers}
+        className="um-backdrop-enter absolute inset-0 bg-slate-950/45 backdrop-blur-sm touch-none"
+      />
+      <div
+        ref={drawerPanelRef}
         role="dialog"
         aria-modal="true"
         aria-label="智慧排程與預覽重排差異面板"
         onClick={(e) => e.stopPropagation()}
-        className="um-drawer-right-enter landscape-compact-modal max-h-dvh-92 sm:max-h-none sm:h-full w-full sm:max-w-lg bg-[var(--surface-glass-strong)] border-t sm:border-t-0 sm:border-l border-[var(--border-subtle)] rounded-t-3xl sm:rounded-none shadow-2xl flex flex-col overflow-hidden"
+        {...panelHandlers}
+        className="relative z-10 um-drawer-right-enter drawer-swipe-sheet landscape-compact-modal max-h-dvh-92 sm:max-h-none sm:h-full w-full sm:max-w-lg sm:touch-pan-y bg-[var(--surface-glass-strong)] border-t sm:border-t-0 sm:border-l border-[var(--border-subtle)] rounded-t-3xl sm:rounded-none shadow-2xl flex flex-col overflow-hidden"
       >
+        {/* Mobile Bottom-Sheet Drag Handle (< 640px) */}
+        <div
+          data-testid="smart-drawer-drag-handle"
+          data-drawer-drag-handle="true"
+          aria-hidden="true"
+          className="sm:hidden shrink-0 flex justify-center pt-2.5 pb-1 cursor-grab"
+        >
+          <span className="w-10 h-1 rounded-full bg-[var(--text-muted)]/30" />
+        </div>
+
         {/* Header */}
-        <div className="landscape-compact-drawer-bar px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div
+          data-drawer-drag-handle="true"
+          className="landscape-compact-drawer-bar shrink-0 px-4 sm:px-5 pt-2 pb-3 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2"
+        >
           <div className="flex items-center gap-2">
             <LucideIcon name="wand-sparkles" size={18} className="theme-accent-text" />
             <div>
@@ -121,7 +157,7 @@ export default function SmartRescheduleDrawer() {
         </div>
 
         {/* Mode Switcher */}
-        <div className="px-5 pt-4 space-y-3">
+        <div className="shrink-0 px-5 pt-4 space-y-3">
           <div
             ref={modeTabMarker.containerRef}
             className="relative grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)]"
@@ -228,7 +264,11 @@ export default function SmartRescheduleDrawer() {
         </div>
 
         {/* Proposal Diff List */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
+        <div
+          ref={drawerScrollRef}
+          data-testid="smart-reschedule-scroll-body"
+          className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-2.5"
+        >
           {proposals.length === 0 ? (
             <div className="py-10 px-4 text-center space-y-3">
               <LucideIcon

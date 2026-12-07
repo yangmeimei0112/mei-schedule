@@ -29,6 +29,7 @@ import {
   useThemeTransition,
   useToastState
 } from './store/useScheduleStore';
+import { useEdgeSwipeOpen } from './utils/useDrawerSwipeGesture';
 
 export { extractAndCleanOAuthUrlError, type OAuthUrlErrorResult };
 
@@ -76,6 +77,7 @@ function MeiScheduleShell() {
     viewMode,
     selectedDate,
     selectedEventId,
+    sidebarOpen,
     inboxDrawerOpen,
     activeModal,
     setCurrentMember,
@@ -93,6 +95,18 @@ function MeiScheduleShell() {
 
   const [isTrayRoute, setIsTrayRoute] = useState<boolean>(isTrayHashRoute);
   const quickCaptureInputRef = useRef<HTMLInputElement>(null);
+  const edgeSwipeCueRef = useRef<HTMLDivElement>(null);
+  const handleEdgeOpenLeft = useCallback(() => setSidebarOpen(true), [setSidebarOpen]);
+  const handleEdgeOpenRight = useCallback(() => setInboxDrawerOpen(true), [setInboxDrawerOpen]);
+
+  const edgeSwipeHandlers = useEdgeSwipeOpen({
+    enabled: !isTrayRoute && !activeModal && !selectedEventId,
+    canOpenLeft: !sidebarOpen,
+    canOpenRight: !inboxDrawerOpen,
+    onOpenLeft: handleEdgeOpenLeft,
+    onOpenRight: handleEdgeOpenRight,
+    cueRef: edgeSwipeCueRef
+  });
 
   // Listen for hash route changes (#/tray)
   useEffect(() => {
@@ -329,7 +343,7 @@ function MeiScheduleShell() {
   return (
     <div
       data-testid="mei-schedule-app"
-      className="min-h-dvh-screen sky-ambient-bg flex items-stretch"
+      className="min-h-dvh-screen sky-ambient-bg flex items-stretch overflow-x-clip"
     >
       {/* Hybrid Mode 2 Preloader (First-visit brand splash / Revisit 0ms instant + silent warm-up) */}
       <AppPreloaderOverlay hydrated={hydrated} disabled={isTrayRoute} />
@@ -341,7 +355,11 @@ function MeiScheduleShell() {
       />
 
       {/* Center Zone: Slim Single-Row Header + Breathable Main Calendar Workspace */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div
+        data-testid="main-workspace-container"
+        className="flex-1 min-w-0 flex flex-col"
+        {...edgeSwipeHandlers}
+      >
         <TopNavBar />
 
         <main className="narrow-compact-px flex-1 max-w-[1380px] w-full mx-auto px-3 sm:px-5 lg:px-6 py-4 sm:py-5 pb-28 sm:pb-20 space-y-4">
@@ -362,6 +380,14 @@ function MeiScheduleShell() {
 
       {/* Mobile Bottom One-Handed Navigation */}
       <MobileBottomNav onOpenCreateEvent={handleOpenCreateEvent} />
+
+      {/* GPU Edge-Swipe Open Visual Cue (hidden at rest & under prefers-reduced-motion) */}
+      <div
+        ref={edgeSwipeCueRef}
+        data-testid="edge-swipe-cue"
+        aria-hidden="true"
+        className="edge-swipe-cue"
+      />
 
       {/* Conditionally-Mounted Lazy Modals & Drawers (Preloaded at startup -> 0ms open, 0 idle overhead) */}
       <Suspense fallback={null}>

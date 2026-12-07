@@ -1,16 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { LucideIcon, SquircleIconBadge } from './BrandMark';
 import { LikeBurstLayer, OdometerNumber, StrokeCheckIndicator } from './UiMomentsPrimitives';
 import { parseLocalDateKey } from '../services/recurrenceEngine';
 import { findSingleFreeSlotForDate } from '../services/smartScheduler';
 import { useScheduleStore } from '../store/useScheduleStore';
 import type { PriorityLevel, ScheduleTask } from '../types/schedule';
+import { useDrawerSwipeDismiss } from '../utils/useDrawerSwipeGesture';
 import { useBackdropDismissGuard } from '../utils/uiMomentsMotion';
 
 /**
  * Dedicated Right-Wing Collapsible Task Inbox Panel (Google Calendar Tasks x Sunsama workflow)
- * - Desktop (>= lg): Docked right wing beside the calendar for effortless drag-to-timeline blocking.
- * - Mobile / Tablet (< lg): Clean right-side slide-over drawer.
+ * - Desktop (>= 2xl / 1536px): Docked right wing beside the calendar for effortless drag-to-timeline blocking.
+ * - Mobile / Tablet / Laptop (< 2xl): Clean right-side slide-over drawer.
  */
 function TaskInboxDrawer() {
   const {
@@ -34,7 +35,20 @@ function TaskInboxDrawer() {
   const [showCompletedTasks, setShowCompletedTasks] = useState(false);
   const [burstByTask, setBurstByTask] = useState<Record<string, number>>({});
   const [isDraggingTask, setIsDraggingTask] = useState(false);
-  const backdropGuard = useBackdropDismissGuard(() => setInboxDrawerOpen(false));
+  const inboxPanelRef = useRef<HTMLElement>(null);
+  const inboxBackdropRef = useRef<HTMLDivElement>(null);
+  const handleDismissInbox = useCallback(() => setInboxDrawerOpen(false), [setInboxDrawerOpen]);
+  const backdropGuard = useBackdropDismissGuard(handleDismissInbox);
+  const { panelHandlers, backdropHandlers } = useDrawerSwipeDismiss({
+    isOpen: inboxDrawerOpen,
+    direction: 'right',
+    enabled: inboxDrawerOpen && !isDraggingTask,
+    isDockedDesktop: () => typeof window !== 'undefined' && window.innerWidth >= 1536,
+    dockedCollapseMode: 'docked-wing',
+    panelRef: inboxPanelRef,
+    backdropRef: inboxBackdropRef,
+    onDismiss: handleDismissInbox
+  });
 
   const visibleTasks = useMemo(() => {
     return tasks
@@ -120,9 +134,11 @@ function TaskInboxDrawer() {
     <>
       {/* Mobile / Tablet / Laptop Slide-Over Backdrop (< 2xl) */}
       <div
+        ref={inboxBackdropRef}
         data-testid="right-inbox-drawer-overlay"
         {...backdropGuard}
-        className={`um-backdrop-enter 2xl:hidden fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-sm transition-opacity ${
+        {...backdropHandlers}
+        className={`um-backdrop-enter 2xl:hidden fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-sm transition-opacity touch-none ${
           isDraggingTask ? 'lg:pointer-events-none lg:opacity-0' : ''
         }`}
         aria-hidden="true"
@@ -130,10 +146,19 @@ function TaskInboxDrawer() {
 
       {/* Right Wing Docked Panel (>= 2xl / 1536px) / Right Slide-Over Drawer (< 2xl) */}
       <aside
+        ref={inboxPanelRef}
         data-testid="task-inbox-drawer"
         aria-label="待辦收件匣面板"
-        className="um-drawer-right-enter app-right-wing-surface fixed inset-y-0 right-0 z-50 2xl:sticky 2xl:top-0 2xl:z-20 h-[100dvh] w-[88vw] max-w-[340px] 2xl:w-[320px] shrink-0 border-l border-[var(--border-subtle)] shadow-2xl 2xl:shadow-none flex flex-col pt-safe"
+        {...panelHandlers}
+        className="um-drawer-right-enter app-right-wing-surface drawer-swipe-horizontal fixed inset-y-0 right-0 z-50 2xl:sticky 2xl:top-0 2xl:z-20 h-[100dvh] w-[88vw] max-w-[340px] 2xl:w-[320px] shrink-0 border-l border-[var(--border-subtle)] shadow-2xl 2xl:shadow-none flex flex-col pt-safe"
       >
+        {/* Subtle overlay edge swipe affordance (< 1536px) */}
+        <div
+          aria-hidden="true"
+          data-testid="inbox-swipe-indicator"
+          className="2xl:hidden pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 w-[3px] h-12 rounded-full bg-[var(--text-muted)]/25 z-10"
+        />
+
         {/* Header */}
         <div className="shrink-0 px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">

@@ -12,6 +12,7 @@ import {
 } from '../services/recurrenceEngine';
 import { generateUuidV4 } from '../services/scheduleSyncService';
 import { useScheduleStore } from '../store/useScheduleStore';
+import { useDrawerSwipeDismiss } from '../utils/useDrawerSwipeGesture';
 import { useBackdropDismissGuard } from '../utils/uiMomentsMotion';
 import type {
   ColorToken,
@@ -146,6 +147,19 @@ export default function EventDetailDrawer() {
   }, [isCreateMode, closeModal, selectEvent]);
 
   const backdropGuard = useBackdropDismissGuard(handleClose);
+  const drawerPanelRef = useRef<HTMLDivElement>(null);
+  const drawerBackdropRef = useRef<HTMLDivElement>(null);
+  const drawerScrollRef = useRef<HTMLDivElement>(null);
+  const isDrawerOpen = Boolean(event || isCreateMode);
+  const { panelHandlers, backdropHandlers } = useDrawerSwipeDismiss({
+    isOpen: isDrawerOpen,
+    direction: 'right-or-down',
+    enabled: isDrawerOpen,
+    panelRef: drawerPanelRef,
+    backdropRef: drawerBackdropRef,
+    scrollContainerRef: drawerScrollRef,
+    onDismiss: handleClose
+  });
 
   // Track which form target has already been initialized so a delayed React 18 passive mount effect
   // (e.g. after React.lazy resolution) never overwrites immediate user interactions in create mode.
@@ -469,18 +483,40 @@ export default function EventDetailDrawer() {
     <div
       data-testid="event-detail-drawer"
       data-drawer-mode={isCreateMode ? 'create' : 'edit'}
-      className="um-backdrop-enter fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-slate-950/45 backdrop-blur-sm"
-      {...backdropGuard}
+      className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end"
     >
       <div
+        ref={drawerBackdropRef}
+        aria-hidden="true"
+        data-testid="event-detail-backdrop"
+        {...backdropGuard}
+        {...backdropHandlers}
+        className="um-backdrop-enter absolute inset-0 bg-slate-950/45 backdrop-blur-sm touch-none"
+      />
+      <div
+        ref={drawerPanelRef}
         role="dialog"
         aria-modal="true"
         aria-label={isCreateMode ? '新增行程' : '行程詳情與即時留言'}
         onClick={(e) => e.stopPropagation()}
-        className="um-drawer-right-enter landscape-compact-modal max-h-dvh-92 sm:max-h-none sm:h-full w-full sm:max-w-lg bg-[var(--surface-glass-strong)] border-t sm:border-t-0 sm:border-l border-[var(--border-subtle)] rounded-t-3xl sm:rounded-none shadow-2xl flex flex-col overflow-hidden"
+        {...panelHandlers}
+        className="relative z-10 um-drawer-right-enter drawer-swipe-sheet landscape-compact-modal max-h-dvh-92 sm:max-h-none sm:h-full w-full sm:max-w-lg sm:touch-pan-y bg-[var(--surface-glass-strong)] border-t sm:border-t-0 sm:border-l border-[var(--border-subtle)] rounded-t-3xl sm:rounded-none shadow-2xl flex flex-col overflow-hidden"
       >
+        {/* Mobile Bottom-Sheet Drag Handle (< 640px) */}
+        <div
+          data-testid="event-drawer-drag-handle"
+          data-drawer-drag-handle="true"
+          aria-hidden="true"
+          className="sm:hidden shrink-0 flex justify-center pt-2.5 pb-1 cursor-grab"
+        >
+          <span className="w-10 h-1 rounded-full bg-[var(--text-muted)]/30" />
+        </div>
+
         {/* Header */}
-        <div className="landscape-compact-drawer-bar px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div
+          data-drawer-drag-handle="true"
+          className="landscape-compact-drawer-bar shrink-0 px-4 sm:px-5 pt-2 pb-3 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2"
+        >
           <div className="flex items-center gap-2 min-w-0">
             <span
               className={`w-3 h-3 rounded-full shrink-0 ${
@@ -517,7 +553,11 @@ export default function EventDetailDrawer() {
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+        <div
+          ref={drawerScrollRef}
+          data-testid="event-detail-scroll-body"
+          className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-5"
+        >
           {isViewerOnly && (
             <div
               data-testid="event-viewer-banner"
@@ -1012,7 +1052,10 @@ export default function EventDetailDrawer() {
                 <span className="text-[10px] text-[var(--text-muted)]">支援共享日曆即時討論</span>
               </div>
 
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              <div
+                data-testid="event-comments-scroll-list"
+                className="space-y-2 max-h-48 overflow-y-auto overscroll-contain pr-1"
+              >
                 {eventComments.length === 0 ? (
                   <p className="text-xs text-[var(--text-muted)]">尚無留言，發起這筆行程的討論吧。</p>
                 ) : (

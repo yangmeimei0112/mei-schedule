@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { LucideIcon, MeiScheduleLogo } from './BrandMark';
 import {
   CALENDAR_SET_META,
@@ -10,6 +10,7 @@ import { parseLocalDateKey, toLocalDateKey } from '../services/recurrenceEngine'
 import { useFocusSession } from '../store/FocusSessionContext';
 import { useScheduleStore, useVisualTheme } from '../store/useScheduleStore';
 import type { CalendarSetId, DesignTheme } from '../types/schedule';
+import { useDrawerSwipeDismiss } from '../utils/useDrawerSwipeGesture';
 import { useCardSpotlight, useElasticTabMarker } from '../utils/uiMomentsMotion';
 
 export interface AppSidebarProps {
@@ -171,6 +172,19 @@ function AppSidebar({ conflictCount, onFocusQuickCapture }: AppSidebarProps) {
   const [miniMonthExpanded, setMiniMonthExpanded] = useState(true);
   const [calendarsExpanded, setCalendarsExpanded] = useState(true);
   const memberCardRef = useCardSpotlight<HTMLButtonElement>();
+  const sidebarPanelRef = useRef<HTMLElement>(null);
+  const sidebarBackdropRef = useRef<HTMLDivElement>(null);
+  const handleDismissSidebar = useCallback(() => setSidebarOpen(false), [setSidebarOpen]);
+  const { panelHandlers, backdropHandlers } = useDrawerSwipeDismiss({
+    isOpen: sidebarOpen,
+    direction: 'left',
+    enabled: sidebarOpen,
+    isDockedDesktop: () => typeof window !== 'undefined' && window.innerWidth >= 1024,
+    dockedCollapseMode: 'rail',
+    panelRef: sidebarPanelRef,
+    backdropRef: sidebarBackdropRef,
+    onDismiss: handleDismissSidebar
+  });
 
   // On desktop (>=1024px), sidebarOpen=false collapses into an iconic 64px Mini Rail.
   // On mobile (<1024px), sidebarOpen=false slides the full 280px drawer cleanly offscreen.
@@ -329,24 +343,35 @@ function AppSidebar({ conflictCount, onFocusQuickCapture }: AppSidebarProps) {
       {/* Mobile Slide-Over Backdrop (Crisp scrim without heavy full-screen mobile backdrop-filter GPU pass) */}
       {sidebarOpen && (
         <div
+          ref={sidebarBackdropRef}
           data-testid="mobile-sidebar-overlay"
           onClick={() => setSidebarOpen(false)}
-          className="lg:hidden fixed inset-0 z-40 bg-slate-950/50 sm:backdrop-blur-[2px]"
+          {...backdropHandlers}
+          className="lg:hidden fixed inset-0 z-40 bg-slate-950/50 sm:backdrop-blur-[2px] touch-none"
           aria-hidden="true"
         />
       )}
 
       {/* Unified Full-Height Left Sidebar (Desktop: 264px Expanded <-> 64px Mini Rail | Mobile: 280px Slide-Over Drawer) */}
       <aside
+        ref={sidebarPanelRef}
         data-testid="app-sidebar"
         data-sidebar-mode={sidebarOpen ? 'expanded' : 'rail'}
         aria-label="主導覽側欄"
-        className={`app-sidebar-surface fixed inset-y-0 left-0 z-50 lg:sticky lg:top-0 lg:z-30 h-[100dvh] flex flex-col border-r border-[var(--border-subtle)] shadow-2xl lg:shadow-none shrink-0 transition-[transform,width] duration-200 ease-out will-change-transform pt-safe ${
+        {...panelHandlers}
+        className={`app-sidebar-surface drawer-swipe-horizontal fixed inset-y-0 left-0 z-50 lg:sticky lg:top-0 lg:z-30 h-[100dvh] flex flex-col border-r border-[var(--border-subtle)] shadow-2xl lg:shadow-none shrink-0 transition-[transform,width] duration-200 ease-out will-change-transform pt-safe ${
           sidebarOpen
             ? 'translate-x-0 w-[280px] max-w-[86vw] lg:w-[264px]'
             : '-translate-x-full pointer-events-none lg:translate-x-0 lg:pointer-events-auto lg:w-[64px] w-[280px]'
         }`}
       >
+        {/* Subtle mobile edge swipe affordance (< 1024px) */}
+        <div
+          aria-hidden="true"
+          data-testid="sidebar-swipe-indicator"
+          className="lg:hidden pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 w-[3px] h-12 rounded-full bg-[var(--text-muted)]/25 z-10"
+        />
+
         {/* 1. Brand Identity + Collapse Control + Primary CTA + Search */}
         <div
           className={`landscape-sidebar-header shrink-0 border-b border-[var(--border-subtle)] ${
