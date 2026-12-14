@@ -130,6 +130,102 @@ export interface FocusSession {
   endedAt: string;
 }
 
+export type NotificationCategory = 'event' | 'all-day' | 'task' | 'focus' | 'test';
+export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
+export type NotificationDeliveryChannel =
+  | 'electron'
+  | 'capacitor'
+  | 'service-worker'
+  | 'web-notification'
+  | 'in-app-only';
+export type SettingsModalTab = 'appearance' | 'notifications' | 'schedule';
+
+export interface ReminderLeadOption {
+  minutes: number;
+  shortLabel: string;
+  label: string;
+}
+
+export interface NotificationSettings {
+  enabled: boolean;
+  systemPushEnabled: boolean;
+  inAppBannerEnabled: boolean;
+  soundEnabled: boolean;
+  hapticEnabled: boolean;
+  defaultReminderMinutes: number[];     // Default [15]; options: 0, 5, 10, 15, 30, 60, 1440
+  allDayReminderEnabled: boolean;
+  allDayReminderTime: string;           // 'HH:mm', default '09:00'
+  taskDueReminderEnabled: boolean;
+  taskDueReminderTime: string;          // 'HH:mm', default '09:00'
+  focusCompleteNotifyEnabled: boolean;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;              // 'HH:mm', default '22:30'
+  quietHoursEnd: string;                // 'HH:mm', default '07:30'
+}
+
+export interface NotificationHistoryItem {
+  id: string;
+  dedupeKey: string;
+  kind: NotificationCategory;
+  title: string;
+  body: string;
+  eventId?: string;
+  taskId?: string;
+  occurrenceDate?: string;
+  createdAt: string;
+  read: boolean;
+  suppressedByQuietHours?: boolean;
+  deliveryChannel?: NotificationDeliveryChannel;
+}
+
+export interface SnoozedReminderItem {
+  id: string;
+  kind: NotificationCategory;
+  title: string;
+  body: string;
+  eventId?: string;
+  taskId?: string;
+  occurrenceDate?: string;
+  fireAtMs: number;
+  snoozeMinutes: number;
+}
+
+export interface NotificationDiagnosticCheck {
+  id: 'permission' | 'native-push' | 'audio-haptic' | 'in-app-banner';
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface NotificationDiagnosticReport {
+  mode: 'immediate' | 'delayed-5s';
+  executedAt: string;
+  runtimePlatform: 'electron' | 'capacitor-ios' | 'capacitor-android' | 'web';
+  overallStatus: 'pass' | 'partial' | 'blocked';
+  checks: NotificationDiagnosticCheck[];
+  guidanceSteps: string[];
+}
+
+export interface ScheduledReminderCandidate {
+  dedupeKey: string;
+  kind: NotificationCategory;
+  title: string;
+  body: string;
+  fireAtMs: number;
+  eventId?: string;
+  taskId?: string;
+  occurrenceDate?: string;
+  snoozeId?: string;
+  leadMinutes?: number;
+}
+
+export interface NotificationClickPayload {
+  eventId?: string;
+  taskId?: string;
+  occurrenceDate?: string;
+  kind?: string;
+}
+
 export interface UserPreferences {
   userId: string;
   designTheme: DesignTheme;          // default 'sky-glass'
@@ -140,6 +236,7 @@ export interface UserPreferences {
   weekStartsOn: 0 | 1;               // 1=Monday (default), 0=Sunday
   activeCalendarSet: CalendarSetId;  // default 'all'
   autoWrapTitles?: boolean;          // default true — wrap full schedule/task titles without ellipsis
+  notificationSettings?: NotificationSettings;
   updatedAt: string;
 }
 
@@ -223,10 +320,20 @@ export interface ScheduleDataSnapshot {
 export interface DesktopBridgeApi {
   isElectron: boolean;
   platform: 'darwin' | 'win32' | 'linux' | string;
-  sendNativeNotification: (payload: { title: string; body: string; eventId?: string }) => Promise<boolean>;
+  sendNativeNotification: (payload: {
+    title: string;
+    body: string;
+    eventId?: string;
+    taskId?: string;
+    occurrenceDate?: string;
+    kind?: string;
+    silent?: boolean;
+    tag?: string;
+  }) => Promise<boolean>;
   toggleTrayWindow: () => Promise<void>;
   getPlatformInfo: () => Promise<{ platform: string; version: string; isPackaged: boolean }>;
   onQuickCaptureTriggered?: (cb: () => void) => () => void;
+  onNotificationClicked?: (cb: (payload: NotificationClickPayload) => void) => () => void;
 }
 
 // ============================================================================

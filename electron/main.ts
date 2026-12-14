@@ -213,26 +213,99 @@ function setupTray(): void {
   });
 }
 
+interface ElectronNotificationPayload {
+  title: string;
+  body: string;
+  eventId?: string;
+  taskId?: string;
+  occurrenceDate?: string;
+  kind?: string;
+  silent?: boolean;
+  tag?: string;
+}
+
+interface ElectronNotificationClickPayload {
+  eventId?: string;
+  taskId?: string;
+  occurrenceDate?: string;
+  kind?: string;
+}
+
+// Keep strong references to live Notification instances so V8 GC never drops click listeners
+const activeNotifications = new Set<Notification>();
+
+function focusMainWindowWithNotification(clickPayload: ElectronNotificationClickPayload): void {
+  if (trayWindow && !trayWindow.isDestroyed() && trayWindow.isVisible()) {
+    trayWindow.hide();
+  }
+
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    const createdWin = createMainWindow();
+    mainWindow = createdWin;
+    createdWin.webContents.once('did-finish-load', () => {
+      if (!createdWin.isDestroyed()) {
+        createdWin.webContents.send('mei:notification-clicked', clickPayload);
+      }
+    });
+    createdWin.show();
+    createdWin.focus();
+    return;
+  }
+
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send('mei:notification-clicked', clickPayload);
+}
+
 function setupIpcHandlers(): void {
-  ipcMain.handle(
-    'mei:notify',
-    (_event, payload: { title: string; body: string; eventId?: string }) => {
-      if (!Notification.isSupported()) return false;
-      const notification = new Notification({
-        title: String(payload?.title || '咩時光提醒'),
-        body: String(payload?.body || '')
-      });
-      notification.show();
-      return true;
-    }
-  );
+  ipcMain.handle('mei:notify', (_event, payload: ElectronNotificationPayload) => {
+    if (!Notification.isSupported()) return false;
+
+    const clickPayload: ElectronNotificationClickPayload = {
+      eventId: typeof payload?.eventId === 'string' && payload.eventId ? payload.eventId : undefined,
+      taskId: typeof payload?.taskId === 'string' && payload.taskId ? payload.taskId : undefined,
+      occurrenceDate:
+        typeof payload?.occurrenceDate === 'string' && payload.occurrenceDate
+          ? payload.occurrenceDate
+          : undefined,
+      kind: typeof payload?.kind === 'string' && payload.kind ? payload.kind : undefined
+    };
+
+    const notification = new Notification({
+      title: String(payload?.title || '咩時光提醒'),
+      body: String(payload?.body || ''),
+      silent: Boolean(payload?.silent)
+    });
+
+    activeNotifications.add(notification);
+
+    notification.on('click', () => {
+      activeNotifications.delete(notification);
+      focusMainWindowWithNotification(clickPayload);
+    });
+    notification.on('close', () => {
+      activeNotifications.delete(notification);
+    });
+    notification.on('failed', () => {
+      activeNotifications.delete(notification);
+    });
+
+    notification.show();
+    return true;
+  });
 
   ipcMain.handle('mei:toggle-tray', () => {
     if (trayWindow?.isVisible()) {
       trayWindow.hide();
     }
-    if (!mainWindow) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
       mainWindow = createMainWindow();
+    }
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
     }
     mainWindow.show();
     mainWindow.focus();

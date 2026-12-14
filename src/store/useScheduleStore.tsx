@@ -33,6 +33,7 @@ import type {
   ScheduleProposal,
   ScheduleTask,
   ScheduleViewMode,
+  SettingsModalTab,
   SyncQueueItem,
   SyncStatus,
   ToastState,
@@ -42,7 +43,8 @@ import {
   createCleanInitialScheduleState,
   createCleanPersonalCalendar,
   createDefaultPreferences,
-  formatLocalDate
+  formatLocalDate,
+  normalizeNotificationSettings
 } from '../data/seedData';
 import * as localStore from '../services/localStore';
 import {
@@ -121,9 +123,17 @@ export interface ScheduleStoreState {
   sidebarOpen: boolean;
   inboxDrawerOpen: boolean;
   activeModal: ActiveModalType;
+  settingsTab: SettingsModalTab;
   focusTargetEventId: string | null;
   focusTargetTaskId: string | null;
   toast: ToastState | null;
+}
+
+function withNormalizedNotificationPrefs(prefs: UserPreferences): UserPreferences {
+  return {
+    ...prefs,
+    notificationSettings: normalizeNotificationSettings(prefs.notificationSettings)
+  };
 }
 
 function resolveSystemColorMode(): 'light' | 'dark' {
@@ -180,11 +190,11 @@ function buildInitialState(): ScheduleStoreState {
   const initialOwner = member?.uid || 'local-guest';
   const clean = createCleanInitialScheduleState(initialOwner, member?.displayName);
   const cachedTheme = readCachedBootTheme();
-  const initialPreferences: UserPreferences = {
+  const initialPreferences: UserPreferences = withNormalizedNotificationPrefs({
     ...clean.preferences,
     ...(cachedTheme.designTheme ? { designTheme: cachedTheme.designTheme } : {}),
     ...(cachedTheme.colorMode ? { colorMode: cachedTheme.colorMode } : {})
-  };
+  });
   const isDesktopViewport =
     typeof window === 'undefined' ? true : window.innerWidth >= 1024;
   return {
@@ -207,6 +217,7 @@ function buildInitialState(): ScheduleStoreState {
     sidebarOpen: isDesktopViewport,
     inboxDrawerOpen: false,
     activeModal: null,
+    settingsTab: 'appearance',
     focusTargetEventId: null,
     focusTargetTaskId: null,
     toast: null
@@ -262,9 +273,11 @@ type Action =
   | { type: 'SET_SEARCH_QUERY'; query: string }
   | { type: 'SET_SIDEBAR_OPEN'; open: boolean }
   | { type: 'SET_INBOX_DRAWER_OPEN'; open: boolean }
+  | { type: 'SET_SETTINGS_TAB'; tab: SettingsModalTab }
   | {
       type: 'OPEN_MODAL';
       modal: ActiveModalType;
+      settingsTab?: SettingsModalTab;
       focusTargetEventId?: string | null;
       focusTargetTaskId?: string | null;
     }
@@ -279,12 +292,13 @@ type Action =
 function scheduleReducer(state: ScheduleStoreState, action: Action): ScheduleStoreState {
   switch (action.type) {
     case 'HYDRATE': {
+      const normalizedPrefs = withNormalizedNotificationPrefs(action.preferences);
       return {
         ...state,
         hydrated: true,
         present: action.snapshot,
-        preferences: action.preferences,
-        resolvedColorMode: computeResolvedColorMode(action.preferences.colorMode),
+        preferences: normalizedPrefs,
+        resolvedColorMode: computeResolvedColorMode(normalizedPrefs.colorMode),
         syncQueue: action.syncQueue,
         lastSyncedAt: action.lastSyncedAt
       };
@@ -308,7 +322,9 @@ function scheduleReducer(state: ScheduleStoreState, action: Action): ScheduleSto
     }
 
     case 'REPLACE_SNAPSHOT_SILENT': {
-      const nextPrefs = action.preferences ?? state.preferences;
+      const nextPrefs = action.preferences
+        ? withNormalizedNotificationPrefs(action.preferences)
+        : state.preferences;
       return {
         ...state,
         present: action.snapshot,
@@ -318,11 +334,12 @@ function scheduleReducer(state: ScheduleStoreState, action: Action): ScheduleSto
     }
 
     case 'RESET_FOR_OWNER': {
+      const normalizedPrefs = withNormalizedNotificationPrefs(action.preferences);
       return {
         ...state,
         present: action.snapshot,
-        preferences: action.preferences,
-        resolvedColorMode: computeResolvedColorMode(action.preferences.colorMode),
+        preferences: normalizedPrefs,
+        resolvedColorMode: computeResolvedColorMode(normalizedPrefs.colorMode),
         past: [],
         future: [],
         selectedEventId: null,
@@ -357,10 +374,11 @@ function scheduleReducer(state: ScheduleStoreState, action: Action): ScheduleSto
     }
 
     case 'SET_PREFERENCES': {
+      const normalizedPrefs = withNormalizedNotificationPrefs(action.preferences);
       return {
         ...state,
-        preferences: action.preferences,
-        resolvedColorMode: computeResolvedColorMode(action.preferences.colorMode)
+        preferences: normalizedPrefs,
+        resolvedColorMode: computeResolvedColorMode(normalizedPrefs.colorMode)
       };
     }
 
@@ -408,10 +426,17 @@ function scheduleReducer(state: ScheduleStoreState, action: Action): ScheduleSto
     case 'SET_INBOX_DRAWER_OPEN':
       return { ...state, inboxDrawerOpen: action.open };
 
+    case 'SET_SETTINGS_TAB':
+      return { ...state, settingsTab: action.tab };
+
     case 'OPEN_MODAL':
       return {
         ...state,
         activeModal: action.modal,
+        settingsTab:
+          action.modal === 'appearance'
+            ? action.settingsTab ?? 'appearance'
+            : state.settingsTab,
         selectedEventId: action.modal === 'event-create' ? null : state.selectedEventId,
         selectedInstanceDate: action.modal === 'event-create' ? null : state.selectedInstanceDate,
         focusTargetEventId:
@@ -505,6 +530,7 @@ export interface ScheduleStoreContextValue {
   sidebarOpen: boolean;
   inboxDrawerOpen: boolean;
   activeModal: ActiveModalType;
+  settingsTab: SettingsModalTab;
   focusTargetEventId: string | null;
   focusTargetTaskId: string | null;
   toast: ToastState | null;
@@ -589,9 +615,15 @@ export interface ScheduleStoreContextValue {
   setSearchQuery: (q: string) => void;
   setSidebarOpen: (open: boolean) => void;
   setInboxDrawerOpen: (open: boolean) => void;
+  setSettingsTab: (tab: SettingsModalTab) => void;
+  openSettingsModal: (tab?: SettingsModalTab) => void;
   openModal: (
     modal: ActiveModalType,
-    ctx?: { focusTargetEventId?: string | null; focusTargetTaskId?: string | null }
+    ctx?: {
+      settingsTab?: SettingsModalTab;
+      focusTargetEventId?: string | null;
+      focusTargetTaskId?: string | null;
+    }
   ) => void;
   closeModal: () => void;
   showToast: (
@@ -947,7 +979,14 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
         completedAt: input.completedAt ?? null,
         recurrenceRule: input.recurrenceRule ?? null,
         subtasks: input.subtasks || [],
-        reminderMinutes: input.reminderMinutes || [15],
+        reminderMinutes:
+          input.reminderMinutes !== undefined
+            ? [...input.reminderMinutes]
+            : [
+                ...normalizeNotificationSettings(
+                  stateRef.current.preferences.notificationSettings
+                ).defaultReminderMinutes
+              ],
         externalUid: input.externalUid ?? `mei-${generateUuidV4()}@meischedule.app`,
         createdAt: input.createdAt || nowIso,
         updatedAt: nowIso
@@ -1260,7 +1299,11 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
                 completedAt: null,
                 recurrenceRule: null,
                 subtasks: task.subtasks.map((s) => ({ ...s })),
-                reminderMinutes: [15],
+                reminderMinutes: [
+                  ...normalizeNotificationSettings(
+                    stateRef.current.preferences.notificationSettings
+                  ).defaultReminderMinutes
+                ],
                 externalUid: `mei-${generateUuidV4()}@meischedule.app`,
                 createdAt: nowIso,
                 updatedAt: nowIso
@@ -1490,7 +1533,11 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
         completedAt: null,
         recurrenceRule: null,
         subtasks: task.subtasks.map((s) => ({ ...s })),
-        reminderMinutes: [15],
+        reminderMinutes: [
+          ...normalizeNotificationSettings(
+            stateRef.current.preferences.notificationSettings
+          ).defaultReminderMinutes
+        ],
         externalUid: `mei-${generateUuidV4()}@meischedule.app`,
         createdAt: nowIso,
         updatedAt: nowIso
@@ -2783,14 +2830,31 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'SET_INBOX_DRAWER_OPEN', open });
   }, []);
 
+  const setSettingsTab = useCallback((tab: SettingsModalTab) => {
+    dispatch({ type: 'SET_SETTINGS_TAB', tab });
+  }, []);
+
+  const openSettingsModal = useCallback((tab: SettingsModalTab = 'appearance') => {
+    dispatch({
+      type: 'OPEN_MODAL',
+      modal: 'appearance',
+      settingsTab: tab
+    });
+  }, []);
+
   const openModal = useCallback(
     (
       modal: ActiveModalType,
-      ctx?: { focusTargetEventId?: string | null; focusTargetTaskId?: string | null }
+      ctx?: {
+        settingsTab?: SettingsModalTab;
+        focusTargetEventId?: string | null;
+        focusTargetTaskId?: string | null;
+      }
     ) => {
       dispatch({
         type: 'OPEN_MODAL',
         modal,
+        settingsTab: ctx?.settingsTab,
         focusTargetEventId: ctx?.focusTargetEventId,
         focusTargetTaskId: ctx?.focusTargetTaskId
       });
@@ -3176,6 +3240,7 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       sidebarOpen: state.sidebarOpen,
       inboxDrawerOpen: state.inboxDrawerOpen,
       activeModal: state.activeModal,
+      settingsTab: state.settingsTab,
       focusTargetEventId: state.focusTargetEventId,
       focusTargetTaskId: state.focusTargetTaskId,
       toast: state.toast,
@@ -3229,6 +3294,8 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       setSearchQuery,
       setSidebarOpen,
       setInboxDrawerOpen,
+      setSettingsTab,
+      openSettingsModal,
       openModal,
       closeModal,
       showToast,
@@ -3283,6 +3350,8 @@ export function ScheduleProvider({ children }: { children: React.ReactNode }) {
       setSearchQuery,
       setSidebarOpen,
       setInboxDrawerOpen,
+      setSettingsTab,
+      openSettingsModal,
       openModal,
       closeModal,
       showToast,

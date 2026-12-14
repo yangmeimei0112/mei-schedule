@@ -2,8 +2,10 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import AgendaListView from './components/AgendaListView';
 import AppPreloaderOverlay, { ThemeCrossfadeVeil } from './components/AppPreloaderOverlay';
 import AppSidebar from './components/AppSidebar';
+import InAppReminderBanner from './components/InAppReminderBanner';
 import MobileBottomNav from './components/MobileBottomNav';
 import MonthView from './components/MonthView';
+import NotificationCenterPopover from './components/NotificationCenterPopover';
 import QuickCaptureBar from './components/QuickCaptureBar';
 import StudioToast from './components/StudioToast';
 import TaskInboxDrawer from './components/TaskInboxDrawer';
@@ -23,6 +25,7 @@ import {
 } from './services/recurrenceEngine';
 import { detectScheduleConflicts } from './services/smartScheduler';
 import { FocusSessionProvider } from './store/FocusSessionContext';
+import { NotificationCenterProvider } from './store/NotificationCenterContext';
 import {
   ScheduleProvider,
   useScheduleStore,
@@ -411,6 +414,10 @@ function MeiScheduleShell() {
         )}
       </Suspense>
 
+      {/* Isolated Notification Center Popover & Top In-App Reminder Banner (zero workspace re-renders) */}
+      <NotificationCenterPopover />
+      <InAppReminderBanner />
+
       {/* Style B Cinematic Cross-Dissolve Veil (680ms slow Dark/Light, 450ms theme swap) */}
       <ThemeCrossfadeVeilContainer />
 
@@ -423,9 +430,11 @@ function MeiScheduleShell() {
 export default function App() {
   return (
     <ScheduleProvider>
-      <FocusSessionProvider>
-        <MeiScheduleShell />
-      </FocusSessionProvider>
+      <NotificationCenterProvider>
+        <FocusSessionProvider>
+          <MeiScheduleShell />
+        </FocusSessionProvider>
+      </NotificationCenterProvider>
     </ScheduleProvider>
   );
 }

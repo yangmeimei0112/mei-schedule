@@ -982,12 +982,16 @@ html.color-mode-transitioning .squircle-icon-badge {
   html.color-mode-transitioning [data-testid="mobile-sidebar-overlay"],
   html.color-mode-transitioning [data-testid="appearance-settings-modal"],
   html.color-mode-transitioning [data-testid="studio-toast"],
+  html.color-mode-transitioning [data-testid="in-app-reminder-banner"],
+  html.color-mode-transitioning [data-testid="notification-center-popover"],
   html.color-mode-transitioning .mei-dock-capsule,
   html.theme-transitioning [data-testid="top-nav-bar"],
   html.theme-transitioning [data-testid="mobile-bottom-nav"],
   html.theme-transitioning [data-testid="mobile-sidebar-overlay"],
   html.theme-transitioning [data-testid="appearance-settings-modal"],
   html.theme-transitioning [data-testid="studio-toast"],
+  html.theme-transitioning [data-testid="in-app-reminder-banner"],
+  html.theme-transitioning [data-testid="notification-center-popover"],
   html.theme-transitioning .mei-dock-capsule {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
@@ -1285,6 +1289,32 @@ body.tray-route #mei-dock-edge-tab {
   }
 }
 
+/* 應用內提醒橫幅安全頂部定位（避開雙列行動頂欄與單列桌機頂欄，零重疊底部 Toast / FAB / Dock） */
+.mei-reminder-banner-pos {
+  top: calc(env(safe-area-inset-top, 0px) + 6.75rem);
+}
+
+@media (min-width: 1024px) {
+  .mei-reminder-banner-pos {
+    top: calc(env(safe-area-inset-top, 0px) + 4.25rem);
+  }
+}
+
+/* 通知中心響應式高度與安全底部內距（行動端 85dvh 底部抽屜、桌機端 min(560px, 78dvh) 貼齊底欄） */
+.mei-popover-panel {
+  max-height: 85vh;
+  max-height: 85dvh;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 1rem));
+}
+
+@media (min-width: 640px) {
+  .mei-popover-panel {
+    max-height: min(560px, 78vh);
+    max-height: min(560px, 78dvh);
+    padding-bottom: 0;
+  }
+}
+
 /* 4. 手機橫向短高模式 (orientation: landscape and max-height: 500px) */
 @media (orientation: landscape) and (max-height: 500px) {
   .mobile-header-bar {
@@ -1349,6 +1379,19 @@ body.tray-route #mei-dock-edge-tab {
 
   .landscape-sidebar-footer > * + * {
     margin-top: 0.35rem !important;
+  }
+
+  .mei-reminder-banner-pos {
+    top: calc(env(safe-area-inset-top, 0px) + 6.125rem);
+  }
+
+  .landscape-compact-popover {
+    padding-top: 3.5rem !important;
+  }
+
+  .landscape-compact-popover [data-testid="notification-center-popover"] {
+    max-height: calc(100vh - 4.25rem) !important;
+    max-height: calc(100dvh - 4.25rem) !important;
   }
 
   [data-testid="studio-toast"] {
@@ -1939,6 +1982,47 @@ body.tray-route #mei-dock-edge-tab {
               opacity 120ms ease;
 }
 
+/* 通知橫幅與通知中心懸浮面板純 GPU 進場動畫 (Compositor Only) */
+@keyframes mei-reminder-banner-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.mei-reminder-banner-enter {
+  animation: mei-reminder-banner-enter var(--um-duration-base) var(--um-spring) both;
+  will-change: transform, opacity;
+}
+
+@keyframes mei-popover-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.mei-popover-enter {
+  animation: mei-popover-enter var(--um-duration-fast) var(--um-spring) both;
+  transform-origin: top right;
+  will-change: transform, opacity;
+}
+
+@media (max-width: 639px) {
+  .mei-popover-enter {
+    animation: um-sheet-bottom var(--um-duration-base) var(--um-ease) both;
+    transform-origin: bottom center;
+  }
+}
+
 /* 完整無障礙減少動態退場：涵蓋全部 14 項 UI Moments 並修補上游所有缺口 */
 @media (prefers-reduced-motion: reduce) {
   .um-view-enter,
@@ -1955,7 +2039,9 @@ body.tray-route #mei-dock-edge-tab {
   .um-level-bar,
   .um-clock-tick,
   .um-clock-hand-minute,
-  .um-clock-hand-hour {
+  .um-clock-hand-hour,
+  .mei-reminder-banner-enter,
+  .mei-popover-enter {
     animation: none !important;
   }
 
@@ -1992,8 +2078,60 @@ body.tray-route #mei-dock-edge-tab {
   overscroll-behavior: contain;
 }
 
-[data-drawer-drag-handle="true"] {
-  touch-action: none;
+.mei-reminder-banner-swipe {
+  touch-action: pan-x;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 639px) {
+  [data-drawer-drag-handle="true"] {
+    touch-action: none;
+  }
+}
+
+/* 手機底部抽屜頂部拖曳把條與頂部橫幅底緣微提示（採用 color-mix 搭配 rgba 退路，六套主題皆清晰可見） */
+.drawer-drag-handle-pill {
+  display: block;
+  width: 2.5rem;
+  height: 0.25rem;
+  border-radius: 9999px;
+  background-color: rgba(100, 116, 139, 0.38);
+  background-color: color-mix(in srgb, var(--text-muted) 40%, transparent);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 180ms ease;
+}
+
+:root.dark .drawer-drag-handle-pill {
+  background-color: rgba(148, 163, 184, 0.44);
+  background-color: color-mix(in srgb, var(--text-muted) 44%, transparent);
+}
+
+.drawer-is-swiping .drawer-drag-handle-pill {
+  transform: scaleX(1.14);
+  background-color: var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 58%, transparent);
+}
+
+.banner-swipe-cue-pill {
+  display: block;
+  width: 2rem;
+  height: 0.1875rem;
+  border-radius: 9999px;
+  background-color: rgba(100, 116, 139, 0.34);
+  background-color: color-mix(in srgb, var(--text-muted) 36%, transparent);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 180ms ease;
+}
+
+:root.dark .banner-swipe-cue-pill {
+  background-color: rgba(148, 163, 184, 0.4);
+  background-color: color-mix(in srgb, var(--text-muted) 40%, transparent);
+}
+
+.drawer-is-swiping .banner-swipe-cue-pill {
+  transform: scaleX(1.15);
+  background-color: var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 58%, transparent);
 }
 
 .drawer-is-swiping,
@@ -2062,8 +2200,15 @@ html.color-mode-transitioning .drawer-backdrop-swiping {
   html.color-mode-transitioning .drawer-is-exiting,
   .drawer-is-bouncing,
   html.theme-transitioning .drawer-is-bouncing,
-  html.color-mode-transitioning .drawer-is-bouncing {
+  html.color-mode-transitioning .drawer-is-bouncing,
+  .drawer-drag-handle-pill,
+  .banner-swipe-cue-pill {
     transition: none !important;
+  }
+
+  .drawer-is-swiping .drawer-drag-handle-pill,
+  .drawer-is-swiping .banner-swipe-cue-pill {
+    transform: none !important;
   }
 
   .edge-swipe-cue {

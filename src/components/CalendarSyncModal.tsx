@@ -1,31 +1,37 @@
 import React, { useState } from 'react';
 import { LucideIcon } from './BrandMark';
-import { BellToggleButton, ClockHandsLoader } from './UiMomentsPrimitives';
+import { ClockHandsLoader } from './UiMomentsPrimitives';
 import {
   buildGoogleCalendarUrl,
   exportEventsToIcs,
   parseIcsContent,
   triggerIcsFileDownload
 } from '../services/icsService';
-import {
-  detectRuntimePlatform,
-  requestNotificationPermission,
-  scheduleUpcomingEventReminders,
-  sendInstantNotification
-} from '../services/notificationBridge';
+import { detectRuntimePlatform } from '../services/notificationBridge';
+import { useNotificationCenterOptional } from '../store/NotificationCenterContext';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { useBackdropDismissGuard } from '../utils/uiMomentsMotion';
+
+function getPlatformSummaryName(platform: string, isIosSafariBrowser?: boolean): string {
+  if (platform === 'electron') return 'Electron 桌面版';
+  if (platform === 'capacitor-ios') return 'iOS 原生 App';
+  if (platform === 'capacitor-android') return 'Android 原生 App';
+  if (isIosSafariBrowser) return 'iOS Safari 分頁';
+  return 'Web / PWA';
+}
 
 export default function CalendarSyncModal() {
   const {
     activeModal,
     closeModal,
+    openSettingsModal,
     calendars,
     events,
     currentMember,
     replaceEventsAtomic,
     showToast
   } = useScheduleStore();
+  const nc = useNotificationCenterOptional();
 
   const [targetCalendarId, setTargetCalendarId] = useState(calendars[0]?.id || '');
   const [icsPasteText, setIcsPasteText] = useState('');
@@ -33,17 +39,30 @@ export default function CalendarSyncModal() {
     tone: 'success' | 'warning' | 'error';
     message: string;
   } | null>(null);
-  const [notifyStatus, setNotifyStatus] = useState<string>('');
-  const [notifyEnabled, setNotifyEnabled] = useState<boolean>(
-    () => typeof Notification !== 'undefined' && Notification.permission === 'granted'
-  );
-  const [notifying, setNotifying] = useState(false);
   const [importingFile, setImportingFile] = useState(false);
   const backdropGuard = useBackdropDismissGuard(closeModal);
 
   if (activeModal !== 'sync') return null;
 
-  const runtimePlatform = detectRuntimePlatform();
+  const runtimePlatform = nc?.environment.runtimePlatform ?? detectRuntimePlatform();
+  const platformLabel = getPlatformSummaryName(
+    runtimePlatform,
+    nc?.environment.isIosSafariBrowser
+  );
+  const permission = nc?.environment.permission ?? 'default';
+  const notificationsEnabled = nc?.settings.enabled ?? true;
+  const isQuietHoursNow = nc?.isQuietHoursNow ?? false;
+  const upcomingCount = nc?.upcomingCount ?? 0;
+
+  const permissionLabel =
+    permission === 'granted'
+      ? '已授權推播'
+      : permission === 'denied'
+        ? '權限已封鎖'
+        : permission === 'default'
+          ? '尚未授權'
+          : '僅應用內提醒';
+
   const effectiveCalId = targetCalendarId || calendars[0]?.id || '';
 
   const handleExportIcs = () => {
@@ -99,35 +118,6 @@ export default function CalendarSyncModal() {
     } finally {
       setImportingFile(false);
       e.target.value = '';
-    }
-  };
-
-  const handleEnableNotifications = async () => {
-    if (notifying) return;
-    if (notifyEnabled) {
-      setNotifyEnabled(false);
-      setNotifyStatus('已暫停本次工作階段排程通知提醒（點擊鈴鐺可隨時重新啟用）');
-      showToast('已靜音本次行程通知提醒', { icon: 'bell-off' });
-      return;
-    }
-    setNotifying(true);
-    try {
-      const perm = await requestNotificationPermission();
-      if (perm === 'granted') {
-        const scheduled = await scheduleUpcomingEventReminders(events);
-        await sendInstantNotification({
-          title: '咩時光通知已啟用',
-          body: `已同步排入未來 24 小時內 ${scheduled} 筆行程提醒。`
-        });
-        setNotifyEnabled(true);
-        setNotifyStatus(`已啟用提醒（執行環境：${runtimePlatform}，已排程 ${scheduled} 筆）`);
-        showToast('已啟用跨平台排程提醒通知', { icon: 'bell-ring' });
-      } else {
-        setNotifyEnabled(false);
-        setNotifyStatus('瀏覽器或系統未授予通知權限，請於系統設定允許通知');
-      }
-    } finally {
-      setNotifying(false);
     }
   };
 
@@ -231,13 +221,19 @@ export default function CalendarSyncModal() {
             />
             {importingFile ? (
               <div className="mx-auto mb-1 flex justify-center">
-                <ClockHandsLoader size={20} label="正在解析 .ics 檔案" data-testid="sync-import-clock-loader" />
+                <ClockHandsLoader
+                  size={20}
+                  label="正在解析 .ics 檔案"
+                  data-testid="sync-import-clock-loader"
+                />
               </div>
             ) : (
               <LucideIcon name="upload" size={20} className="mx-auto theme-accent-text mb-1" />
             )}
             <span className="text-xs font-bold text-[var(--text-main)] block">
-              {importingFile ? '正在匯入 .ics 行程...' : '點擊選擇 .ics 檔案（來自 Google / Apple / Outlook）'}
+              {importingFile
+                ? '正在匯入 .ics 行程...'
+                : '點擊選擇 .ics 檔案（來自 Google / Apple / Outlook）'}
             </span>
           </label>
 
@@ -266,7 +262,9 @@ export default function CalendarSyncModal() {
                   {importReport.message}
                 </span>
               ) : (
-                <span className="text-[11px] text-[var(--text-muted)]">支援 RRULE 重複規則與全天事件</span>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  支援 RRULE 重複規則與全天事件
+                </span>
               )}
               <button
                 type="button"
@@ -281,33 +279,52 @@ export default function CalendarSyncModal() {
           </div>
         </section>
 
-        {/* 3. Native Desktop / Mobile / PWA Notification Bridge */}
+        {/* 3. Live Notification Status Summary & Direct Shortcut to Notification Settings */}
         <section className="p-4 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] space-y-2.5">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="space-y-1 min-w-0 flex-1">
               <h3 className="text-xs font-extrabold text-[var(--text-main)] inline-flex items-center gap-1.5">
-                {notifying ? (
-                  <ClockHandsLoader size={14} label="正在啟用通知" data-testid="sync-notify-clock-loader" />
-                ) : (
-                  <LucideIcon name="bell-ring" size={14} className="theme-accent-text" />
-                )}
-                <span>跨五端原生通知提醒（{runtimePlatform}）</span>
+                <LucideIcon
+                  name={notificationsEnabled && !isQuietHoursNow ? 'bell-ring' : 'bell-off'}
+                  size={14}
+                  className="theme-accent-text"
+                />
+                <span>跨五端通知與提醒狀態（{platformLabel}）</span>
               </h3>
-              <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                桌面端支援 Electron 系統匣與原生通知、行動端支援 Capacitor 本地排程推播
+              <div className="flex items-center gap-2 flex-wrap text-[11px] text-[var(--text-muted)]">
+                <span
+                  className={`px-2 py-0.5 rounded-full border font-bold ${
+                    permission === 'granted'
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
+                      : permission === 'denied'
+                        ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/25'
+                        : 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25'
+                  }`}
+                >
+                  {permissionLabel}
+                </span>
+                <span>
+                  {!notificationsEnabled
+                    ? '自動提醒已停用'
+                    : isQuietHoursNow
+                      ? '目前處於勿擾時段'
+                      : `未來 24 小時已排程 ${upcomingCount} 筆提醒`}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                統一於「偏好設定 → 通知與提醒」管理多段提前提醒、全天與待辦提醒、勿擾時段及雙模式測試通知。
               </p>
             </div>
-            <BellToggleButton
-              active={notifyEnabled}
-              badge={notifyEnabled ? events.filter((e) => e.status === 'scheduled').length : undefined}
-              label={notifying ? '排程提醒中...' : notifyEnabled ? '通知提醒已啟用' : '啟用並測試通知'}
-              data-testid="sync-enable-notify-btn"
-              onToggle={() => void handleEnableNotifications()}
-            />
+            <button
+              type="button"
+              data-testid="sync-open-notification-settings-btn"
+              onClick={() => openSettingsModal('notifications')}
+              className="btn-sky-primary px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <LucideIcon name="sliders-horizontal" size={14} />
+              <span>前往通知設定與測試</span>
+            </button>
           </div>
-          {notifyStatus && (
-            <p className="text-xs font-semibold theme-accent-deep">{notifyStatus}</p>
-          )}
         </section>
       </div>
     </div>

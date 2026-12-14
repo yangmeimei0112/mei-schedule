@@ -6,6 +6,8 @@ import type {
   DesignThemeOption,
   EventComment,
   FocusSession,
+  NotificationSettings,
+  ReminderLeadOption,
   ScheduleDataSnapshot,
   ScheduleEvent,
   ScheduleTask,
@@ -318,6 +320,110 @@ export function atLocalTime(
   return target.toISOString();
 }
 
+export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  enabled: true,
+  systemPushEnabled: true,
+  inAppBannerEnabled: true,
+  soundEnabled: true,
+  hapticEnabled: true,
+  defaultReminderMinutes: [15],
+  allDayReminderEnabled: true,
+  allDayReminderTime: '09:00',
+  taskDueReminderEnabled: true,
+  taskDueReminderTime: '09:00',
+  focusCompleteNotifyEnabled: true,
+  quietHoursEnabled: false,
+  quietHoursStart: '22:30',
+  quietHoursEnd: '07:30'
+};
+
+export const REMINDER_LEAD_OPTIONS: ReminderLeadOption[] = [
+  { minutes: 0, shortLabel: '準時', label: '準時提醒' },
+  { minutes: 5, shortLabel: '5 分', label: '5 分鐘前' },
+  { minutes: 10, shortLabel: '10 分', label: '10 分鐘前' },
+  { minutes: 15, shortLabel: '15 分', label: '15 分鐘前' },
+  { minutes: 30, shortLabel: '30 分', label: '30 分鐘前' },
+  { minutes: 60, shortLabel: '1 小時', label: '1 小時前' },
+  { minutes: 1440, shortLabel: '1 天', label: '1 天前' }
+];
+
+const HH_MM_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+function sanitizeTimeHM(raw: unknown, fallback: string): string {
+  return typeof raw === 'string' && HH_MM_PATTERN.test(raw.trim()) ? raw.trim() : fallback;
+}
+
+export function normalizeNotificationSettings(
+  partial?: Partial<NotificationSettings> | null
+): NotificationSettings {
+  const defaultReminderMinutes = Array.isArray(partial?.defaultReminderMinutes)
+    ? Array.from(
+        new Set(
+          partial.defaultReminderMinutes.filter(
+            (v): v is number =>
+              typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v) && v >= 0 && v <= 10080
+          )
+        )
+      ).sort((a, b) => a - b)
+    : [...DEFAULT_NOTIFICATION_SETTINGS.defaultReminderMinutes];
+
+  return {
+    enabled:
+      typeof partial?.enabled === 'boolean'
+        ? partial.enabled
+        : DEFAULT_NOTIFICATION_SETTINGS.enabled,
+    systemPushEnabled:
+      typeof partial?.systemPushEnabled === 'boolean'
+        ? partial.systemPushEnabled
+        : DEFAULT_NOTIFICATION_SETTINGS.systemPushEnabled,
+    inAppBannerEnabled:
+      typeof partial?.inAppBannerEnabled === 'boolean'
+        ? partial.inAppBannerEnabled
+        : DEFAULT_NOTIFICATION_SETTINGS.inAppBannerEnabled,
+    soundEnabled:
+      typeof partial?.soundEnabled === 'boolean'
+        ? partial.soundEnabled
+        : DEFAULT_NOTIFICATION_SETTINGS.soundEnabled,
+    hapticEnabled:
+      typeof partial?.hapticEnabled === 'boolean'
+        ? partial.hapticEnabled
+        : DEFAULT_NOTIFICATION_SETTINGS.hapticEnabled,
+    defaultReminderMinutes,
+    allDayReminderEnabled:
+      typeof partial?.allDayReminderEnabled === 'boolean'
+        ? partial.allDayReminderEnabled
+        : DEFAULT_NOTIFICATION_SETTINGS.allDayReminderEnabled,
+    allDayReminderTime: sanitizeTimeHM(
+      partial?.allDayReminderTime,
+      DEFAULT_NOTIFICATION_SETTINGS.allDayReminderTime
+    ),
+    taskDueReminderEnabled:
+      typeof partial?.taskDueReminderEnabled === 'boolean'
+        ? partial.taskDueReminderEnabled
+        : DEFAULT_NOTIFICATION_SETTINGS.taskDueReminderEnabled,
+    taskDueReminderTime: sanitizeTimeHM(
+      partial?.taskDueReminderTime,
+      DEFAULT_NOTIFICATION_SETTINGS.taskDueReminderTime
+    ),
+    focusCompleteNotifyEnabled:
+      typeof partial?.focusCompleteNotifyEnabled === 'boolean'
+        ? partial.focusCompleteNotifyEnabled
+        : DEFAULT_NOTIFICATION_SETTINGS.focusCompleteNotifyEnabled,
+    quietHoursEnabled:
+      typeof partial?.quietHoursEnabled === 'boolean'
+        ? partial.quietHoursEnabled
+        : DEFAULT_NOTIFICATION_SETTINGS.quietHoursEnabled,
+    quietHoursStart: sanitizeTimeHM(
+      partial?.quietHoursStart,
+      DEFAULT_NOTIFICATION_SETTINGS.quietHoursStart
+    ),
+    quietHoursEnd: sanitizeTimeHM(
+      partial?.quietHoursEnd,
+      DEFAULT_NOTIFICATION_SETTINGS.quietHoursEnd
+    )
+  };
+}
+
 export function createDefaultPreferences(userId = 'local-guest'): UserPreferences {
   return {
     userId,
@@ -329,6 +435,7 @@ export function createDefaultPreferences(userId = 'local-guest'): UserPreference
     weekStartsOn: 1,
     activeCalendarSet: 'all',
     autoWrapTitles: true,
+    notificationSettings: normalizeNotificationSettings(),
     updatedAt: new Date().toISOString()
   };
 }

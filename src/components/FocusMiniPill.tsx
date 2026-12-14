@@ -33,7 +33,7 @@ export const FocusMiniPill = React.memo(function FocusMiniPill() {
   const desktopLabel = activeTitle || (isRunning ? '專注中' : '線上音樂');
   const titleVisibilityClass = inboxDrawerOpen
     ? 'hidden min-[820px]:inline lg:hidden min-[1720px]:inline max-w-[100px] truncate text-[10px] font-semibold opacity-90'
-    : 'hidden min-[820px]:inline lg:hidden min-[1420px]:inline max-w-[88px] 2xl:max-w-[144px] truncate text-[10px] font-semibold opacity-90';
+    : 'hidden min-[820px]:inline lg:hidden min-[1420px]:inline max-w-[68px] 2xl:max-w-[144px] truncate text-[10px] font-semibold opacity-90';
 
   return (
     <div

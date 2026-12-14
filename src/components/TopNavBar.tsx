@@ -2,9 +2,58 @@ import React, { useMemo } from 'react';
 import { LucideIcon, MeiScheduleLogo } from './BrandMark';
 import FocusMiniPill from './FocusMiniPill';
 import { OdometerNumber } from './UiMomentsPrimitives';
+import { useNotificationCenterOptional } from '../store/NotificationCenterContext';
 import { useScheduleStore } from '../store/useScheduleStore';
 import type { ScheduleViewMode } from '../types/schedule';
 import { useElasticTabMarker } from '../utils/uiMomentsMotion';
+
+/**
+ * Isolated Notification Center Bell Button:
+ * Subscribes to NotificationCenterContext independently so TopNavBar never re-renders
+ * on 15s polling, 1s test countdown, or unread badge updates.
+ */
+const NotificationBellButton = React.memo(function NotificationBellButton() {
+  const nc = useNotificationCenterOptional();
+  if (!nc) return null;
+
+  const { settings, unreadCount, popoverOpen, togglePopover, isQuietHoursNow } = nc;
+  const mutedOrQuiet = !settings.enabled || isQuietHoursNow;
+  const iconName = mutedOrQuiet ? 'bell-off' : unreadCount > 0 ? 'bell-ring' : 'bell';
+  const label = !settings.enabled
+    ? '通知中心（自動提醒已停用）'
+    : isQuietHoursNow
+      ? '通知中心（目前處於勿擾時段）'
+      : unreadCount > 0
+        ? `通知中心（${unreadCount} 則未讀）`
+        : '開啟通知中心';
+
+  return (
+    <button
+      type="button"
+      data-testid="toggle-notification-center-btn"
+      aria-expanded={popoverOpen}
+      aria-haspopup="dialog"
+      aria-label={label}
+      title={label}
+      onClick={togglePopover}
+      className={`relative w-7 min-[375px]:w-8 h-8 rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors ${
+        popoverOpen
+          ? 'theme-accent-solid shadow-sm'
+          : 'bg-[var(--surface-subtle)] border-[var(--border-subtle)] text-[var(--text-main)] hover:border-[var(--border-hover)]'
+      }`}
+    >
+      <LucideIcon name={iconName} size={15} />
+      {unreadCount > 0 && (
+        <span
+          data-testid="notification-unread-badge"
+          className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-mono font-extrabold leading-none inline-flex items-center justify-center shadow-sm pointer-events-none"
+        >
+          {unreadCount > 9 ? '9+' : unreadCount}
+        </span>
+      )}
+    </button>
+  );
+});
 
 const VIEW_TABS: Array<{
   id: ScheduleViewMode;
@@ -289,6 +338,9 @@ function TopNavBar() {
               <LucideIcon name="redo-2" size={15} />
             </button>
           </div>
+
+          {/* Isolated Notification Center Bell Button with Unread Badge */}
+          <NotificationBellButton />
 
           {/* Dedicated Right Task Inbox Panel Toggle */}
           <button

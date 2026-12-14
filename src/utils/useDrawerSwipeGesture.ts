@@ -14,6 +14,14 @@ export const DRAWER_EXIT_DURATION_MS = 200;
 export const DRAWER_BOUNCE_DURATION_MS = 260;
 export const DRAWER_CLICK_SUPPRESS_MS = 260;
 
+// Top in-app reminder banner swipe-up-to-dismiss constants
+export const BANNER_SWIPE_LOCK_PX = 10;
+export const BANNER_SWIPE_AXIS_RATIO = 1.25;
+export const BANNER_DISMISS_RATIO = 0.30;
+export const BANNER_DISMISS_MIN_PX = 40;
+export const BANNER_FLICK_VELOCITY_PX_MS = 0.40;
+export const BANNER_FLICK_MIN_PX = 18;
+
 // Main workspace edge-swipe safe-zone constants (avoids 0..22px OS back gestures)
 export const EDGE_OS_GUARD_PX = 22;
 export const EDGE_OPEN_ZONE_MAX_PX = 68;
@@ -26,6 +34,7 @@ const VELOCITY_SAMPLE_WINDOW_MS = 60;
 const IDLE_PAUSE_RESET_MS = 100;
 const DEFAULT_FALLBACK_WIDTH_PX = 320;
 const DEFAULT_FALLBACK_HEIGHT_PX = 520;
+const DEFAULT_FALLBACK_BANNER_HEIGHT_PX = 112;
 const DOCKED_DRAG_DAMPING = 0.4;
 const DOCKED_DRAG_MAX_PX = 56;
 
@@ -37,8 +46,9 @@ const SWIPE_CLASSES = [
   'drawer-swipe-settled'
 ] as const;
 
-export type DrawerSwipeDirection = 'left' | 'right' | 'right-or-down';
+export type DrawerSwipeDirection = 'left' | 'right' | 'down' | 'right-or-down';
 export type SwipeMotionDirection = 'left' | 'right' | 'down';
+export type SwipeGestureState = 'idle' | 'swiping' | 'bouncing' | 'exiting';
 export type DockedCollapseMode = 'rail' | 'docked-wing' | 'unmount';
 
 export interface DrawerTouchHandlers {
@@ -230,6 +240,33 @@ export function shouldDismissDrawer(
   );
 }
 
+/**
+ * Pure threshold evaluator for top In-App Reminder Banner swipe-up-to-dismiss:
+ * Dismisses if upward offset >= max(40px, 30% of banner height) OR velocity >= 0.40 px/ms with offset >= 18px.
+ */
+export function shouldDismissBanner(
+  offsetPx: number,
+  bannerHeightPx: number,
+  velocityPxPerMs: number
+): boolean {
+  if (!Number.isFinite(offsetPx) || offsetPx <= 0) {
+    return false;
+  }
+  const safeHeight =
+    Number.isFinite(bannerHeightPx) && bannerHeightPx > 0
+      ? bannerHeightPx
+      : DEFAULT_FALLBACK_BANNER_HEIGHT_PX;
+  const distanceThreshold = Math.max(BANNER_DISMISS_MIN_PX, safeHeight * BANNER_DISMISS_RATIO);
+  if (offsetPx >= distanceThreshold) {
+    return true;
+  }
+  return (
+    Number.isFinite(velocityPxPerMs) &&
+    velocityPxPerMs >= BANNER_FLICK_VELOCITY_PX_MS &&
+    offsetPx >= BANNER_FLICK_MIN_PX
+  );
+}
+
 function hasVerticalScrollOffset(
   target: EventTarget | null,
   boundaryEl: HTMLElement | null,
@@ -298,6 +335,11 @@ function clearInlineSwipeStyles(el: HTMLElement | null | undefined): void {
   if (!el) return;
   el.style.transform = '';
   el.style.opacity = '';
+}
+
+function setSwipeState(el: HTMLElement | null | undefined, state: SwipeGestureState): void {
+  if (!el) return;
+  el.setAttribute('data-swipe-state', state);
 }
 
 function measurePanelDimensions(el: HTMLElement | null): { width: number; height: number } {
@@ -409,8 +451,9 @@ export function useDrawerSwipeDismiss(
     return typeof docked === 'function' ? docked() : Boolean(docked);
   }, []);
 
-  // Full DOM & timer reset whenever drawer closes or component unmounts
+  // Full DOM & timer reset whenever drawer opens/closes or component unmounts
   useEffect(() => {
+    suppressClickUntilRef.current = 0;
     if (!isOpen) {
       clearTimers();
       gestureRef.current = createIdleDrawerGesture();
@@ -420,6 +463,7 @@ export function useDrawerSwipeDismiss(
       const backdrop = getSafeSiblingBackdrop();
       stripAllSwipeClasses(panel);
       clearInlineSwipeStyles(panel);
+      setSwipeState(panel, 'idle');
       stripAllSwipeClasses(backdrop);
       clearInlineSwipeStyles(backdrop);
     }
@@ -436,6 +480,7 @@ export function useDrawerSwipeDismiss(
 
       panel.classList.remove('drawer-is-bouncing', 'drawer-is-exiting');
       panel.classList.add('drawer-is-swiping');
+      setSwipeState(panel, 'swiping');
 
       if (backdrop) {
         backdrop.classList.remove('drawer-is-bouncing', 'drawer-is-exiting');
@@ -486,6 +531,7 @@ export function useDrawerSwipeDismiss(
           panel.classList.remove('drawer-is-swiping', 'drawer-is-bouncing', 'drawer-is-exiting');
           clearInlineSwipeStyles(panel);
           panel.classList.add('drawer-swipe-settled');
+          setSwipeState(panel, 'idle');
         }
         if (backdrop) {
           backdrop.classList.remove(
@@ -502,6 +548,7 @@ export function useDrawerSwipeDismiss(
       if (panel) {
         panel.classList.remove('drawer-is-swiping');
         panel.classList.add('drawer-is-bouncing');
+        setSwipeState(panel, 'bouncing');
         panel.style.transform = 'translate3d(0px, 0px, 0px)';
         panel.style.opacity = '';
       }
@@ -520,6 +567,7 @@ export function useDrawerSwipeDismiss(
           panelRef.current.classList.remove('drawer-is-bouncing');
           clearInlineSwipeStyles(panelRef.current);
           panelRef.current.classList.add('drawer-swipe-settled');
+          setSwipeState(panelRef.current, 'idle');
         }
         const safeBackdrop = getSafeSiblingBackdrop();
         if (safeBackdrop) {
@@ -570,6 +618,7 @@ export function useDrawerSwipeDismiss(
           clearTimers();
           stripAllSwipeClasses(panel);
           clearInlineSwipeStyles(panel);
+          setSwipeState(panel, 'idle');
           stripAllSwipeClasses(backdrop);
           clearInlineSwipeStyles(backdrop);
           dismissingRef.current = false;
@@ -583,6 +632,7 @@ export function useDrawerSwipeDismiss(
         if (panel) {
           panel.classList.remove('drawer-is-swiping', 'drawer-is-bouncing');
           panel.classList.add('drawer-is-exiting');
+          setSwipeState(panel, 'exiting');
           if (axis === 'y') {
             panel.style.transform = 'translate3d(0px, 100%, 0px)';
           } else if (dir === 'left') {
@@ -634,6 +684,12 @@ export function useDrawerSwipeDismiss(
         return;
       }
 
+      const isMobileSheet =
+        typeof window !== 'undefined' && window.innerWidth < MOBILE_SHEET_BREAKPOINT_PX;
+      if (directionRef.current === 'down' && !isMobileSheet) {
+        return;
+      }
+
       // Cancel any in-flight bounce-back cleanly so a fresh swipe starts from rest
       if (bounceTimerRef.current !== null) {
         window.clearTimeout(bounceTimerRef.current);
@@ -642,6 +698,7 @@ export function useDrawerSwipeDismiss(
           panelRef.current.classList.remove('drawer-is-bouncing');
           clearInlineSwipeStyles(panelRef.current);
           panelRef.current.classList.add('drawer-swipe-settled');
+          setSwipeState(panelRef.current, 'idle');
         }
         const safeBackdrop = getSafeSiblingBackdrop();
         if (safeBackdrop) {
@@ -660,8 +717,6 @@ export function useDrawerSwipeDismiss(
       const initialScrollAtTop =
         origin === 'backdrop' ||
         !hasVerticalScrollOffset(e.target, panel, scrollContainerRef?.current || null);
-      const isMobileSheet =
-        typeof window !== 'undefined' && window.innerWidth < MOBILE_SHEET_BREAKPOINT_PX;
       const isDocked = resolveDocked();
       const now = Date.now();
 
@@ -711,12 +766,14 @@ export function useDrawerSwipeDismiss(
           return;
         }
 
-        const allowDown = dir === 'right-or-down' && g.isMobileSheet;
+        const allowHorizontal = dir === 'left' || dir === 'right' || dir === 'right-or-down';
+        const allowDown = (dir === 'right-or-down' || dir === 'down') && g.isMobileSheet;
         const horizExpectedSign = dir === 'left' ? dx < 0 : dx > 0;
         const horizDir: SwipeMotionDirection = dir === 'left' ? 'left' : 'right';
 
         if (absX >= DRAWER_SWIPE_LOCK_PX && absX >= absY * DRAWER_SWIPE_AXIS_RATIO) {
           if (
+            allowHorizontal &&
             horizExpectedSign &&
             (origin === 'backdrop' || !shouldIgnoreSwipeTarget(g.startTarget, panelRef.current, horizDir))
           ) {
@@ -1054,4 +1111,342 @@ export function useEdgeSwipeOpen(options: UseEdgeSwipeOpenOptions): EdgeTouchHan
     }),
     [onTouchStart, onTouchMove, finishEdge, onClickCapture]
   );
+}
+
+export interface UseSwipeUpDismissOptions {
+  isOpen: boolean;
+  resetKey?: string | number | null;
+  enabled?: boolean;
+  bannerRef: React.RefObject<HTMLElement | null>;
+  onDismiss: () => void;
+}
+
+export interface UseSwipeUpDismissResult {
+  bannerHandlers: DrawerTouchHandlers;
+  isDismissing: boolean;
+}
+
+interface ActiveBannerGesture {
+  active: boolean;
+  locked: 'none' | 'up' | 'ignored';
+  startX: number;
+  startY: number;
+  bannerHeight: number;
+  offset: number;
+  samples: VelocitySample[];
+}
+
+function createIdleBannerGesture(): ActiveBannerGesture {
+  return {
+    active: false,
+    locked: 'none',
+    startX: 0,
+    startY: 0,
+    bannerHeight: DEFAULT_FALLBACK_BANNER_HEIGHT_PX,
+    offset: 0,
+    samples: []
+  };
+}
+
+function isBannerTargetIgnored(target: EventTarget | null, bannerEl: HTMLElement | null): boolean {
+  let cur = toElement(target);
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const tag = cur.tagName;
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      cur.getAttribute('contenteditable') === 'true' ||
+      cur.getAttribute('contenteditable') === '' ||
+      (typeof HTMLElement !== 'undefined' && cur instanceof HTMLElement && cur.isContentEditable)
+    ) {
+      return true;
+    }
+    if (cur !== bannerEl && cur.getAttribute('data-swipe-ignore') === 'true') {
+      return true;
+    }
+    if (cur === bannerEl) {
+      break;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function measureBannerHeight(el: HTMLElement | null): number {
+  if (!el) return DEFAULT_FALLBACK_BANNER_HEIGHT_PX;
+  const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+  const rawHeight =
+    (rect && rect.height > 0 ? rect.height : el.offsetHeight) || DEFAULT_FALLBACK_BANNER_HEIGHT_PX;
+  return Math.max(48, rawHeight);
+}
+
+/**
+ * Lightweight 60/120fps touch-only swipe-up-to-dismiss hook for top In-App Reminder Banner.
+ * - Only responds to negative vertical drags (dy < 0); ignores downward or horizontal drags.
+ * - Zero React re-renders during drag (direct GPU translate3d + opacity + data-swipe-state mutations).
+ * - Never suppresses clicks for touches under BANNER_SWIPE_LOCK_PX (10px), protecting all 4 banner buttons.
+ * - Resets cleanly whenever isOpen flips false or resetKey (activeAlert.id) changes.
+ */
+export function useSwipeUpDismiss(options: UseSwipeUpDismissOptions): UseSwipeUpDismissResult {
+  const { isOpen, resetKey = null, enabled = true, bannerRef, onDismiss } = options;
+
+  const [isDismissing, setIsDismissing] = useState(false);
+
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+
+  const gestureRef = useRef<ActiveBannerGesture>(createIdleBannerGesture());
+  const dismissingRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
+  const exitTimerRef = useRef<number | null>(null);
+  const bounceTimerRef = useRef<number | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+    if (bounceTimerRef.current !== null) {
+      window.clearTimeout(bounceTimerRef.current);
+      bounceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    clearTimers();
+    gestureRef.current = createIdleBannerGesture();
+    dismissingRef.current = false;
+    suppressClickUntilRef.current = 0;
+    setIsDismissing(false);
+    const banner = bannerRef.current;
+    stripAllSwipeClasses(banner);
+    clearInlineSwipeStyles(banner);
+    setSwipeState(banner, 'idle');
+    return () => {
+      clearTimers();
+    };
+  }, [isOpen, resetKey, clearTimers, bannerRef]);
+
+  const settleBounceBack = useCallback(() => {
+    const banner = bannerRef.current;
+    const instant = prefersReducedMotion() || isTestRuntime();
+
+    if (instant) {
+      if (banner) {
+        banner.classList.remove('drawer-is-swiping', 'drawer-is-bouncing', 'drawer-is-exiting');
+        clearInlineSwipeStyles(banner);
+        banner.classList.add('drawer-swipe-settled');
+        setSwipeState(banner, 'idle');
+      }
+      return;
+    }
+
+    if (banner) {
+      banner.classList.remove('drawer-is-swiping');
+      banner.classList.add('drawer-is-bouncing');
+      setSwipeState(banner, 'bouncing');
+      banner.style.transform = 'translate3d(0px, 0px, 0px)';
+      banner.style.opacity = '1';
+    }
+
+    if (bounceTimerRef.current !== null) {
+      window.clearTimeout(bounceTimerRef.current);
+    }
+    bounceTimerRef.current = window.setTimeout(() => {
+      bounceTimerRef.current = null;
+      if (bannerRef.current) {
+        bannerRef.current.classList.remove('drawer-is-bouncing');
+        clearInlineSwipeStyles(bannerRef.current);
+        bannerRef.current.classList.add('drawer-swipe-settled');
+        setSwipeState(bannerRef.current, 'idle');
+      }
+    }, DRAWER_BOUNCE_DURATION_MS);
+  }, [bannerRef]);
+
+  const finishGesture = useCallback(
+    (cancelled: boolean) => {
+      const g = gestureRef.current;
+      if (!g.active) return;
+
+      const wasLockedUp = g.locked === 'up';
+      const offset = g.offset;
+      const bannerHeight = g.bannerHeight;
+      const samples = g.samples;
+
+      gestureRef.current = createIdleBannerGesture();
+
+      // Critical button tap guard: touches that never locked into upward drag never suppress clicks
+      if (!wasLockedUp) {
+        return;
+      }
+
+      const now = Date.now();
+      suppressClickUntilRef.current = now + DRAWER_CLICK_SUPPRESS_MS;
+
+      const velocity = cancelled ? 0 : computeVelocity(samples, now);
+      if (!cancelled && shouldDismissBanner(offset, bannerHeight, velocity)) {
+        dismissingRef.current = true;
+        void triggerLightHaptic();
+
+        const banner = bannerRef.current;
+        const instant = prefersReducedMotion() || isTestRuntime();
+
+        if (instant) {
+          clearTimers();
+          stripAllSwipeClasses(banner);
+          clearInlineSwipeStyles(banner);
+          setSwipeState(banner, 'idle');
+          dismissingRef.current = false;
+          setIsDismissing(false);
+          onDismissRef.current();
+          return;
+        }
+
+        setIsDismissing(true);
+        if (banner) {
+          banner.classList.remove('drawer-is-swiping', 'drawer-is-bouncing');
+          banner.classList.add('drawer-is-exiting');
+          setSwipeState(banner, 'exiting');
+          banner.style.transform = 'translate3d(0px, -120%, 0px)';
+          banner.style.opacity = '0';
+        }
+
+        if (exitTimerRef.current !== null) {
+          window.clearTimeout(exitTimerRef.current);
+        }
+        exitTimerRef.current = window.setTimeout(() => {
+          exitTimerRef.current = null;
+          dismissingRef.current = false;
+          setIsDismissing(false);
+          onDismissRef.current();
+        }, DRAWER_EXIT_DURATION_MS);
+        return;
+      }
+
+      settleBounceBack();
+    },
+    [bannerRef, clearTimers, settleBounceBack]
+  );
+
+  const onTouchStart: React.TouchEventHandler<HTMLElement> = useCallback(
+    (e) => {
+      if (!enabledRef.current || dismissingRef.current) return;
+      if (e.touches.length !== 1) {
+        if (gestureRef.current.active) {
+          finishGesture(true);
+        }
+        return;
+      }
+
+      const banner = bannerRef.current;
+      if (isBannerTargetIgnored(e.target, banner)) {
+        return;
+      }
+
+      if (bounceTimerRef.current !== null) {
+        window.clearTimeout(bounceTimerRef.current);
+        bounceTimerRef.current = null;
+        if (banner) {
+          banner.classList.remove('drawer-is-bouncing');
+          clearInlineSwipeStyles(banner);
+          banner.classList.add('drawer-swipe-settled');
+          setSwipeState(banner, 'idle');
+        }
+      }
+
+      const touch = e.touches[0];
+      const now = Date.now();
+      gestureRef.current = {
+        active: true,
+        locked: 'none',
+        startX: touch.clientX,
+        startY: touch.clientY,
+        bannerHeight: measureBannerHeight(banner),
+        offset: 0,
+        samples: [{ offset: 0, time: now }]
+      };
+    },
+    [bannerRef, finishGesture]
+  );
+
+  const onTouchMove: React.TouchEventHandler<HTMLElement> = useCallback(
+    (e) => {
+      const g = gestureRef.current;
+      if (!g.active) return;
+
+      if (e.touches.length !== 1) {
+        finishGesture(true);
+        return;
+      }
+
+      if (g.locked === 'ignored') {
+        return;
+      }
+
+      const touch = e.touches[0];
+      const dx = touch.clientX - g.startX;
+      const dy = touch.clientY - g.startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+
+      if (g.locked === 'none') {
+        if (Math.max(absX, absY) < BANNER_SWIPE_LOCK_PX) {
+          return;
+        }
+        if (absY >= BANNER_SWIPE_LOCK_PX && absY >= absX * BANNER_SWIPE_AXIS_RATIO) {
+          if (dy < 0) {
+            g.locked = 'up';
+          } else {
+            g.locked = 'ignored';
+            return;
+          }
+        } else if (absX >= BANNER_SWIPE_LOCK_PX && absX >= absY * BANNER_SWIPE_AXIS_RATIO) {
+          g.locked = 'ignored';
+          return;
+        } else {
+          return;
+        }
+      }
+
+      const upOffset = Math.max(0, -dy);
+      g.offset = upOffset;
+      recordSample(g.samples, upOffset, Date.now());
+
+      const banner = bannerRef.current;
+      if (!banner) return;
+
+      const clampedY = Math.round(upOffset);
+      const progress = Math.min(1, clampedY / Math.max(1, g.bannerHeight));
+      banner.classList.remove('drawer-is-bouncing', 'drawer-is-exiting');
+      banner.classList.add('drawer-is-swiping');
+      setSwipeState(banner, 'swiping');
+      banner.style.transform = `translate3d(0px, ${-clampedY}px, 0px)`;
+      banner.style.opacity = String(Number(Math.max(0.15, 1 - progress * 0.85).toFixed(3)));
+    },
+    [bannerRef, finishGesture]
+  );
+
+  const onClickCapture: React.MouseEventHandler<HTMLElement> = useCallback((e) => {
+    if (dismissingRef.current || Date.now() < suppressClickUntilRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, []);
+
+  const bannerHandlers = useMemo<DrawerTouchHandlers>(
+    () => ({
+      onTouchStart,
+      onTouchMove,
+      onTouchEnd: () => finishGesture(false),
+      onTouchCancel: () => finishGesture(true),
+      onClickCapture
+    }),
+    [onTouchStart, onTouchMove, finishGesture, onClickCapture]
+  );
+
+  return { bannerHandlers, isDismissing };
 }

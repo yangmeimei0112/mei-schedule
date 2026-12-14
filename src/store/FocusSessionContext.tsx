@@ -13,7 +13,9 @@ import {
   type FocusLoopMode
 } from '../services/focusAudioEngine';
 import type { OnlineAudioTrack } from '../services/onlineMusicService';
-import { sendInstantNotification, triggerLightHaptic } from '../services/notificationBridge';
+import { sendInstantNotification, triggerReminderHaptic } from '../services/notificationBridge';
+import { isWithinQuietHours } from '../services/notificationScheduler';
+import { useNotificationCenterOptional } from './NotificationCenterContext';
 import { useScheduleStore } from './useScheduleStore';
 
 export interface FocusSessionContextValue {
@@ -68,6 +70,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     recordFocusSession,
     showToast
   } = useScheduleStore();
+  const notificationCenter = useNotificationCenterOptional();
 
   const [plannedMinutes, setPlannedMinutes] = useState(25);
   const [remainingSeconds, setRemainingSeconds] = useState(25 * 60);
@@ -81,6 +84,10 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
   const startedAtRef = useRef<string | null>(null);
   const isRunningRef = useRef(false);
   isRunningRef.current = isRunning;
+  const remainingSecondsRef = useRef(remainingSeconds);
+  remainingSecondsRef.current = remainingSeconds;
+  const notificationCenterRef = useRef(notificationCenter);
+  notificationCenterRef.current = notificationCenter;
 
   // Subscribe to singleton FocusAudioEngine state updates
   useEffect(() => {
@@ -115,6 +122,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
         )
       );
       setPlannedMinutes(eventMins);
+      remainingSecondsRef.current = eventMins * 60;
       setRemainingSeconds(eventMins * 60);
       setCategoryTag(targetEvent.categoryTag || '工作');
       setTargetTitle(targetEvent.title);
@@ -123,6 +131,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
       startedAtRef.current = null;
     } else if (boundEventId !== null) {
       setPlannedMinutes(25);
+      remainingSecondsRef.current = 25 * 60;
       setRemainingSeconds(25 * 60);
       setCategoryTag('工作');
       setTargetTitle(null);
@@ -132,42 +141,88 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     }
   }, [activeModal, focusTargetEventId, focusTargetTaskId, events, boundEventId]);
 
-  // 1-second background countdown interval
+  const emitFocusCompletionEffects = useCallback(
+    (completedMinutes: number, label: string, eventId: string | null, taskId: string | null) => {
+      if (focusAudioEngine.getSnapshot().autoSyncWithTimer) {
+        focusAudioEngine.stop();
+      }
+
+      const nc = notificationCenterRef.current;
+      const focusBody = `已完成 ${completedMinutes} 分鐘專注（${label}）`;
+
+      if (nc) {
+        // Play dedicated 4-note focus chime unless quiet hours or sound/focus settings mute audio
+        const quietNow = isWithinQuietHours(new Date(), nc.settings);
+        if (
+          !quietNow &&
+          nc.settings.enabled &&
+          nc.settings.focusCompleteNotifyEnabled &&
+          nc.settings.soundEnabled
+        ) {
+          focusAudioEngine.playCompletionChime(false);
+        }
+        // Route through NotificationCenterContext (skipTone avoids stacking 2-note reminder chime)
+        void nc.dispatchNotification({
+          kind: 'focus',
+          title: '專注計時完成',
+          body: focusBody,
+          eventId: eventId || undefined,
+          taskId: taskId || undefined,
+          skipTone: true
+        });
+      } else {
+        focusAudioEngine.playCompletionChime(false);
+        void sendInstantNotification({
+          title: '專注計時完成',
+          body: focusBody,
+          eventId: eventId || undefined,
+          taskId: taskId || undefined,
+          kind: 'focus'
+        });
+        void triggerReminderHaptic();
+      }
+    },
+    []
+  );
+
+  // 1-second background countdown interval (side-effects kept strictly outside React state updaters)
   useEffect(() => {
     if (!isRunning) return;
     const id = setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          setIsRunning(false);
-          const nowIso = new Date().toISOString();
-          recordFocusSession({
-            eventId: boundEventId,
-            taskId: boundTaskId,
-            categoryTag,
-            plannedMinutes,
-            actualMinutes: plannedMinutes,
-            completed: true,
-            startedAt:
-              startedAtRef.current || new Date(Date.now() - plannedMinutes * 60_000).toISOString(),
-            endedAt: nowIso
-          });
+      const current = remainingSecondsRef.current;
+      if (current <= 1) {
+        remainingSecondsRef.current = 0;
+        setRemainingSeconds(0);
+        setIsRunning(false);
 
-          // Fade out music & play soothing completion chime
-          if (focusAudioEngine.getSnapshot().autoSyncWithTimer) {
-            focusAudioEngine.stop();
-          }
-          focusAudioEngine.playCompletionChime(false);
+        const nowIso = new Date().toISOString();
+        const startedAt =
+          startedAtRef.current || new Date(Date.now() - plannedMinutes * 60_000).toISOString();
+        startedAtRef.current = null;
 
-          void sendInstantNotification({
-            title: '專注計時完成',
-            body: `已完成 ${plannedMinutes} 分鐘專注（${targetTitle || categoryTag}）`
-          });
-          void triggerLightHaptic();
-          startedAtRef.current = null;
-          return 0;
-        }
-        return prev - 1;
-      });
+        recordFocusSession({
+          eventId: boundEventId,
+          taskId: boundTaskId,
+          categoryTag,
+          plannedMinutes,
+          actualMinutes: plannedMinutes,
+          completed: true,
+          startedAt,
+          endedAt: nowIso
+        });
+
+        emitFocusCompletionEffects(
+          plannedMinutes,
+          targetTitle || categoryTag,
+          boundEventId,
+          boundTaskId
+        );
+        return;
+      }
+
+      const next = current - 1;
+      remainingSecondsRef.current = next;
+      setRemainingSeconds(next);
     }, 1000);
     return () => clearInterval(id);
   }, [
@@ -177,12 +232,14 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     categoryTag,
     plannedMinutes,
     targetTitle,
-    recordFocusSession
+    recordFocusSession,
+    emitFocusCompletionEffects
   ]);
 
   const selectPreset = useCallback((minutes: number) => {
     setIsRunning(false);
     setPlannedMinutes(minutes);
+    remainingSecondsRef.current = minutes * 60;
     setRemainingSeconds(minutes * 60);
     startedAtRef.current = null;
     if (focusAudioEngine.getSnapshot().autoSyncWithTimer) {
@@ -191,26 +248,28 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const toggleRun = useCallback(() => {
-    setIsRunning((prevRunning) => {
-      const nextRunning = !prevRunning;
-      const snap = focusAudioEngine.getSnapshot();
-      if (nextRunning) {
-        if (!startedAtRef.current) {
-          startedAtRef.current = new Date().toISOString();
-        }
-        setRemainingSeconds((sec) => (sec <= 0 ? plannedMinutes * 60 : sec));
-        if (snap.autoSyncWithTimer) {
-          focusAudioEngine.start();
-        }
-      } else if (snap.autoSyncWithTimer) {
-        focusAudioEngine.stop();
+    const nextRunning = !isRunningRef.current;
+    const snap = focusAudioEngine.getSnapshot();
+    if (nextRunning) {
+      if (!startedAtRef.current) {
+        startedAtRef.current = new Date().toISOString();
       }
-      return nextRunning;
-    });
+      if (remainingSecondsRef.current <= 0) {
+        remainingSecondsRef.current = plannedMinutes * 60;
+        setRemainingSeconds(plannedMinutes * 60);
+      }
+      if (snap.autoSyncWithTimer) {
+        focusAudioEngine.start();
+      }
+    } else if (snap.autoSyncWithTimer) {
+      focusAudioEngine.stop();
+    }
+    setIsRunning(nextRunning);
   }, [plannedMinutes]);
 
   const resetTimer = useCallback(() => {
     setIsRunning(false);
+    remainingSecondsRef.current = plannedMinutes * 60;
     setRemainingSeconds(plannedMinutes * 60);
     startedAtRef.current = null;
     if (focusAudioEngine.getSnapshot().autoSyncWithTimer) {
@@ -224,7 +283,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
       const totalSeconds = plannedMinutes * 60;
       const elapsedMin = Math.max(
         1,
-        Math.round((totalSeconds - remainingSeconds) / 60) || plannedMinutes
+        Math.round((totalSeconds - remainingSecondsRef.current) / 60) || plannedMinutes
       );
       const nowIso = new Date().toISOString();
       recordFocusSession({
@@ -238,11 +297,13 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
           startedAtRef.current || new Date(Date.now() - elapsedMin * 60_000).toISOString(),
         endedAt: nowIso
       });
-      if (focusAudioEngine.getSnapshot().autoSyncWithTimer) {
-        focusAudioEngine.stop();
-      }
-      focusAudioEngine.playCompletionChime(false);
-      void triggerLightHaptic();
+      emitFocusCompletionEffects(
+        elapsedMin,
+        targetTitle || categoryTag,
+        boundEventId,
+        boundTaskId
+      );
+      remainingSecondsRef.current = plannedMinutes * 60;
       setRemainingSeconds(plannedMinutes * 60);
       startedAtRef.current = null;
       if (closeAfter) {
@@ -251,11 +312,12 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     },
     [
       plannedMinutes,
-      remainingSeconds,
       boundEventId,
       boundTaskId,
       categoryTag,
+      targetTitle,
       recordFocusSession,
+      emitFocusCompletionEffects,
       closeModal
     ]
   );

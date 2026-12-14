@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LucideIcon } from './BrandMark';
 import { COLOR_TOKEN_PALETTE } from '../data/seedData';
 import { toLocalDateKey } from '../services/recurrenceEngine';
+import { useNotificationCenterOptional } from '../store/NotificationCenterContext';
 import { useScheduleStore, useVisualTheme } from '../store/useScheduleStore';
 import { useActiveRowPill, useBackdropDismissGuard } from '../utils/uiMomentsMotion';
 
@@ -21,12 +22,15 @@ export default function CommandPalette() {
     selectEvent,
     toggleTaskComplete,
     openModal,
+    openSettingsModal,
     updatePreferences,
     showToast,
     undo,
     redo
   } = useScheduleStore();
   const { resolvedColorMode } = useVisualTheme();
+  const notificationCenter = useNotificationCenterOptional();
+  const runImmediateTest = notificationCenter?.runImmediateTest;
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -66,7 +70,23 @@ export default function CommandPalette() {
       { id: 'cmd-focus', label: '啟動專注番茄鐘計時器', icon: 'timer', run: () => openModal('focus') },
       { id: 'cmd-analytics', label: '開啟時間統計與專注儀表板', icon: 'bar-chart-3', run: () => openModal('analytics') },
       { id: 'cmd-shared', label: '管理多人共享日曆與邀請碼', icon: 'users', run: () => openModal('shared') },
-      { id: 'cmd-sync', label: '匯入／匯出 .ics 與跨端提醒設定', icon: 'refresh-cw', run: () => openModal('sync') },
+      { id: 'cmd-sync', label: '匯入／匯出 .ics 與 Google 日曆互通', icon: 'refresh-cw', run: () => openModal('sync') },
+      {
+        id: 'cmd-open-notification-settings',
+        label: '開啟通知設定與測試通知',
+        icon: 'bell-ring',
+        run: () => openSettingsModal('notifications')
+      },
+      {
+        id: 'cmd-test-notification-now',
+        label: '立即發送測試通知',
+        icon: 'send',
+        run: () => {
+          if (runImmediateTest) {
+            void runImmediateTest();
+          }
+        }
+      },
       { id: 'cmd-appearance', label: '切換外觀風格（晴空／極簡／溫暖）', icon: 'palette', run: () => openModal('appearance') },
       {
         id: 'cmd-dock-visible',
@@ -112,6 +132,8 @@ export default function CommandPalette() {
       setSidebarOpen,
       setViewMode,
       openModal,
+      openSettingsModal,
+      runImmediateTest,
       resolvedColorMode,
       updatePreferences,
       showToast,

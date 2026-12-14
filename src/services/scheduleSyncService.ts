@@ -22,7 +22,8 @@ import type {
 } from '../types/schedule';
 import {
   createCleanPersonalCalendar,
-  isEmptyDefaultGuestSnapshot
+  isEmptyDefaultGuestSnapshot,
+  normalizeNotificationSettings
 } from '../data/seedData';
 import { isValidUuid } from './memberAuthService';
 import { supabase } from './supabaseClient';
@@ -889,11 +890,21 @@ export async function mergeLocalAndCloudOnSignIn(
     }
     const mergedFocus = Array.from(focusMap.values());
 
-    // 6. Merge Preferences
-    const mergedPreferences =
+    // 6. Merge Preferences (preserve local-first autoWrapTitles & notificationSettings without PGRST204)
+    const baseMergedPrefs =
       remotePref && !isIsoTimestampNewer(rekeyed.preferences.updatedAt, remotePref.updatedAt)
         ? remotePref
         : rekeyed.preferences;
+    const mergedPreferences: UserPreferences = {
+      ...baseMergedPrefs,
+      autoWrapTitles:
+        baseMergedPrefs.autoWrapTitles !== undefined
+          ? baseMergedPrefs.autoWrapTitles
+          : rekeyed.preferences.autoWrapTitles ?? true,
+      notificationSettings: normalizeNotificationSettings(
+        baseMergedPrefs.notificationSettings ?? rekeyed.preferences.notificationSettings
+      )
+    };
 
     // 7. Push local-only / newer records in FK-safe order AND strictly inspect every { error }
     const nowIso = new Date().toISOString();

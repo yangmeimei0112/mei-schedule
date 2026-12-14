@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mei-schedule-cache-v1.6.3';
+const CACHE_NAME = 'mei-schedule-cache-v1.6.4';
 const APP_SHELL_URLS = [
   '/',
   '/index.html',
@@ -101,6 +101,71 @@ self.addEventListener('fetch', (event) => {
           })
           .catch(() => cached);
         return cached || networkFetch;
+      })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const rawData =
+    event.notification && typeof event.notification.data === 'object' && event.notification.data
+      ? event.notification.data
+      : {};
+
+  const eventId = typeof rawData.eventId === 'string' && rawData.eventId.trim() ? rawData.eventId.trim() : undefined;
+  const taskId = typeof rawData.taskId === 'string' && rawData.taskId.trim() ? rawData.taskId.trim() : undefined;
+  const occurrenceDate =
+    typeof rawData.occurrenceDate === 'string' && rawData.occurrenceDate.trim()
+      ? rawData.occurrenceDate.trim()
+      : undefined;
+  const kind = typeof rawData.kind === 'string' && rawData.kind.trim() ? rawData.kind.trim() : undefined;
+
+  const params = new URLSearchParams();
+  if (eventId) params.set('focusEvent', eventId);
+  if (taskId) params.set('focusTask', taskId);
+  if (occurrenceDate) params.set('focusDate', occurrenceDate);
+  if (kind) params.set('focusKind', kind);
+  const queryString = params.toString();
+  const targetUrl = queryString ? `/?${queryString}` : '/';
+
+  const clickPayload = {
+    type: 'MEI_NOTIFICATION_CLICK',
+    eventId,
+    taskId,
+    occurrenceDate,
+    kind
+  };
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((windowClients) => {
+        const mainClient = windowClients.find((client) => {
+          try {
+            const parsed = new URL(client.url);
+            return parsed.origin === self.location.origin && !parsed.hash.startsWith('#/tray');
+          } catch {
+            return false;
+          }
+        });
+
+        if (mainClient) {
+          try {
+            mainClient.postMessage(clickPayload);
+          } catch {
+            // Ignore postMessage failures
+          }
+          if (typeof mainClient.focus === 'function') {
+            return mainClient.focus();
+          }
+          return mainClient;
+        }
+
+        if (typeof self.clients.openWindow === 'function') {
+          return self.clients.openWindow(targetUrl);
+        }
+        return undefined;
       })
   );
 });

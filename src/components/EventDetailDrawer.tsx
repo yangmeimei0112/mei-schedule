@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LucideIcon } from './BrandMark';
 import { BellToggleButton, PaperPlaneSendButton } from './UiMomentsPrimitives';
-import { COLOR_TOKEN_LIST, COLOR_TOKEN_PALETTE } from '../data/seedData';
+import {
+  COLOR_TOKEN_LIST,
+  COLOR_TOKEN_PALETTE,
+  REMINDER_LEAD_OPTIONS,
+  normalizeNotificationSettings
+} from '../data/seedData';
 import { buildGoogleCalendarUrl } from '../services/icsService';
 import {
   applyRecurringDelete,
@@ -30,6 +35,38 @@ function toLocalDateTimeInput(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(
     d.getMinutes()
   )}`;
+}
+
+function formatSingleOffsetBadge(minutes: number): string {
+  if (minutes === 0) return '準時';
+  if (minutes === 60) return '1h';
+  if (minutes === 1440) return '1d';
+  return `${minutes}m`;
+}
+
+function formatReminderBellDisplay(
+  enabled: boolean,
+  offsets: number[],
+  allDay: boolean,
+  allDayTime: string
+): { badge?: string; label: string } {
+  if (!enabled) {
+    return { badge: undefined, label: '不提醒' };
+  }
+  if (allDay) {
+    return { badge: allDayTime, label: '全天提醒' };
+  }
+  if (offsets.length === 0) {
+    return { badge: undefined, label: '不提醒' };
+  }
+  if (offsets.length === 1) {
+    const m = offsets[0];
+    if (m === 0) return { badge: '準時', label: '準時提醒' };
+    if (m === 60) return { badge: '1h', label: '會前 1 小時提醒' };
+    if (m === 1440) return { badge: '1d', label: '會前 1 天提醒' };
+    return { badge: formatSingleOffsetBadge(m), label: `會前 ${m} 分提醒` };
+  }
+  return { badge: `${offsets.length} 項`, label: `已設 ${offsets.length} 段提醒` };
 }
 
 const WEEKDAY_BUTTONS = [
@@ -95,6 +132,13 @@ export default function EventDetailDrawer() {
   const defaultCreateCalendarRef = useRef(defaultCreateCalendar);
   defaultCreateCalendarRef.current = defaultCreateCalendar;
 
+  const normalizedNotifSettings = useMemo(
+    () => normalizeNotificationSettings(preferences.notificationSettings),
+    [preferences.notificationSettings]
+  );
+  const defaultReminderOffsetsRef = useRef<number[]>(normalizedNotifSettings.defaultReminderMinutes);
+  defaultReminderOffsetsRef.current = normalizedNotifSettings.defaultReminderMinutes;
+
   const titleInputRef = useRef<HTMLInputElement>(null);
   const startInputRef = useRef<HTMLInputElement>(null);
 
@@ -115,7 +159,14 @@ export default function EventDetailDrawer() {
   const [bufferBeforeMin, setBufferBeforeMin] = useState(0);
   const [bufferAfterMin, setBufferAfterMin] = useState(0);
   const [isFlexible, setIsFlexible] = useState(false);
-  const [reminderEnabled, setReminderEnabled] = useState(true);
+  const [reminderEnabled, setReminderEnabled] = useState<boolean>(() =>
+    isCreateMode ? normalizedNotifSettings.defaultReminderMinutes.length > 0 : true
+  );
+  const [reminderMinutes, setReminderMinutes] = useState<number[]>(() =>
+    isCreateMode && normalizedNotifSettings.defaultReminderMinutes.length > 0
+      ? [...normalizedNotifSettings.defaultReminderMinutes]
+      : [15]
+  );
   const [subtasks, setSubtasks] = useState<Subtask[]>([]);
   const [newSubtaskText, setNewSubtaskText] = useState('');
   const [validationError, setValidationError] = useState<{
@@ -178,6 +229,7 @@ export default function EventDetailDrawer() {
     setValidationError(null);
     if (isCreateMode) {
       const defCal = defaultCreateCalendarRef.current;
+      const defOffsets = defaultReminderOffsetsRef.current;
       setTitle('');
       setCalendarId(defCal?.id || '');
       setStartLocal('');
@@ -193,7 +245,8 @@ export default function EventDetailDrawer() {
       setBufferBeforeMin(0);
       setBufferAfterMin(0);
       setIsFlexible(false);
-      setReminderEnabled(true);
+      setReminderEnabled(defOffsets.length > 0);
+      setReminderMinutes(defOffsets.length > 0 ? [...defOffsets] : [15]);
       setSubtasks([]);
       setNewSubtaskText('');
       setRecEnabled(false);
@@ -221,7 +274,19 @@ export default function EventDetailDrawer() {
     setBufferBeforeMin(event.bufferBeforeMin);
     setBufferAfterMin(event.bufferAfterMin);
     setIsFlexible(event.isFlexible);
-    setReminderEnabled((event.reminderMinutes?.length ?? 0) > 0);
+    const existingOffsets = Array.isArray(event.reminderMinutes)
+      ? Array.from(
+          new Set(
+            event.reminderMinutes.filter(
+              (m): m is number => typeof m === 'number' && Number.isFinite(m) && m >= 0
+            )
+          )
+        ).sort((a, b) => a - b)
+      : [];
+    const fallbackOffsets =
+      defaultReminderOffsetsRef.current.length > 0 ? [...defaultReminderOffsetsRef.current] : [15];
+    setReminderEnabled(existingOffsets.length > 0);
+    setReminderMinutes(existingOffsets.length > 0 ? existingOffsets : fallbackOffsets);
     setSubtasks(event.subtasks || []);
     setNewSubtaskText('');
     if (event.recurrenceRule) {
@@ -368,6 +433,14 @@ export default function EventDetailDrawer() {
 
     setValidationError(null);
 
+    const effectiveReminderMinutes = reminderEnabled
+      ? reminderMinutes.length > 0
+        ? [...reminderMinutes].sort((a, b) => a - b)
+        : allDay
+          ? [0]
+          : [15]
+      : [];
+
     if (isCreateMode) {
       const created = createEvent({
         title: trimmedTitle,
@@ -383,7 +456,7 @@ export default function EventDetailDrawer() {
         bufferBeforeMin: Math.max(0, bufferBeforeMin),
         bufferAfterMin: Math.max(0, bufferAfterMin),
         isFlexible,
-        reminderMinutes: reminderEnabled ? [15] : [],
+        reminderMinutes: effectiveReminderMinutes,
         subtasks,
         recurrenceRule: buildRulePayload()
       });
@@ -409,11 +482,7 @@ export default function EventDetailDrawer() {
       bufferBeforeMin: Math.max(0, bufferBeforeMin),
       bufferAfterMin: Math.max(0, bufferAfterMin),
       isFlexible,
-      reminderMinutes: reminderEnabled
-        ? event.reminderMinutes?.length
-          ? event.reminderMinutes
-          : [15]
-        : [],
+      reminderMinutes: effectiveReminderMinutes,
       subtasks,
       recurrenceRule: buildRulePayload()
     };
@@ -479,6 +548,40 @@ export default function EventDetailDrawer() {
     );
   };
 
+  const handleToggleReminderBell = () => {
+    if (isViewerOnly) return;
+    const nextEnabled = !reminderEnabled;
+    setReminderEnabled(nextEnabled);
+    if (nextEnabled && reminderMinutes.length === 0) {
+      const fallback =
+        defaultReminderOffsetsRef.current.length > 0
+          ? [...defaultReminderOffsetsRef.current]
+          : [15];
+      setReminderMinutes(fallback);
+    }
+  };
+
+  const handleToggleReminderOffset = (minutes: number) => {
+    if (isViewerOnly) return;
+    if (reminderMinutes.includes(minutes)) {
+      const next = reminderMinutes.filter((m) => m !== minutes);
+      setReminderMinutes(next);
+      if (next.length === 0) {
+        setReminderEnabled(false);
+      }
+      return;
+    }
+    setReminderMinutes([...reminderMinutes, minutes].sort((a, b) => a - b));
+    setReminderEnabled(true);
+  };
+
+  const reminderBellDisplay = formatReminderBellDisplay(
+    reminderEnabled,
+    reminderMinutes,
+    allDay,
+    normalizedNotifSettings.allDayReminderTime
+  );
+
   return (
     <div
       data-testid="event-detail-drawer"
@@ -509,7 +612,7 @@ export default function EventDetailDrawer() {
           aria-hidden="true"
           className="sm:hidden shrink-0 flex justify-center pt-2.5 pb-1 cursor-grab"
         >
-          <span className="w-10 h-1 rounded-full bg-[var(--text-muted)]/30" />
+          <span className="drawer-drag-handle-pill" />
         </div>
 
         {/* Header */}
@@ -707,12 +810,10 @@ export default function EventDetailDrawer() {
                 </label>
                 <BellToggleButton
                   active={reminderEnabled}
-                  badge={reminderEnabled ? '15m' : undefined}
-                  label={reminderEnabled ? '會前 15 分提醒' : '不提醒'}
+                  badge={reminderBellDisplay.badge}
+                  label={reminderBellDisplay.label}
                   data-testid="event-detail-reminder-bell"
-                  onToggle={() => {
-                    if (!isViewerOnly) setReminderEnabled((prev) => !prev);
-                  }}
+                  onToggle={handleToggleReminderBell}
                 />
               </div>
 
@@ -735,6 +836,54 @@ export default function EventDetailDrawer() {
                 </div>
               )}
             </div>
+
+            {reminderEnabled && !allDay && (
+              <div
+                data-testid="event-reminder-offsets"
+                className="flex items-center gap-1.5 flex-wrap"
+              >
+                <span className="text-[11px] font-bold text-[var(--text-muted)] mr-0.5 inline-flex items-center gap-1">
+                  <LucideIcon name="clock" size={12} className="theme-accent-text" />
+                  <span>提前提醒：</span>
+                </span>
+                {REMINDER_LEAD_OPTIONS.map((opt) => {
+                  const selected = reminderMinutes.includes(opt.minutes);
+                  return (
+                    <button
+                      key={opt.minutes}
+                      type="button"
+                      disabled={isViewerOnly}
+                      data-testid={`event-reminder-option-${opt.minutes}`}
+                      aria-pressed={selected}
+                      onClick={() => handleToggleReminderOffset(opt.minutes)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors disabled:opacity-60 ${
+                        selected
+                          ? 'theme-accent-solid'
+                          : 'bg-[var(--surface-subtle)] border-[var(--border-subtle)] text-[var(--text-main)] hover:border-[var(--border-hover)]'
+                      }`}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {reminderEnabled && allDay && (
+              <div
+                data-testid="event-allday-reminder-hint"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]"
+              >
+                <LucideIcon name="calendar-clock" size={13} className="theme-accent-text shrink-0" />
+                <span>
+                  全天行程將於當日{' '}
+                  <strong className="font-mono text-[var(--text-main)]">
+                    {normalizedNotifSettings.allDayReminderTime}
+                  </strong>{' '}
+                  發送提醒（可於設定「通知與提醒」調整）。
+                </span>
+              </div>
+            )}
 
             {/* Calendar + Tag + Priority */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
