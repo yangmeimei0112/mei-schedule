@@ -4,9 +4,10 @@ title = "MeiSchedule Gitleaks Security Policy"
 useDefault = true
 
 [allowlist]
-description = "Allowlist strictly the public Supabase anon client key (role=anon, protected by FORCE RLS) and synthetic unit-test token"
+description = "Allowlist strictly the public Supabase anon client key (role=anon, protected by FORCE RLS), synthetic unit-test token, and localStorage key name mei_schedule_snoozes_v1 (generic-api-key false positive)"
 regexTarget = "secret"
 regexes = [
   '''^eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh0eXV5dXJhbHJud3pzanZ5c2xwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MTUxOTgsImV4cCI6MjExMDI5MTE5OH0\.a_jvAqs6xH8wUf6-x9pn6uAtbfH6qTjdF3QK3vDQ6FY$''',
-  '''^MEI-SSO-eyJ1bmlvbklkIjoibWVpX3VzZXJfMTIzIn0=$'''
+  '''^MEI-SSO-eyJ1bmlvbklkIjoibWVpX3VzZXJfMTIzIn0=$''',
+  '''^mei_schedule_snoozes_v1$'''
 ]
